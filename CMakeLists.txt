@@ -31,6 +31,7 @@ set(TINYRENDERER_HEADERS
     Project1/image_io.h
     Project1/model.h
     Project1/our_gl.h
+    Project1/render_presets.h
     Project1/scene.h
     Project1/shaders.h
     Project1/texture.h
@@ -63,6 +64,31 @@ set_target_properties(renderer PROPERTIES
     VS_DEBUGGER_COMMAND_ARGUMENTS "obj/luotianyi/luotianyi.obj --mmd"
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
 )
+
+# Win32 只负责窗口与像素显示，离线渲染器和核心库不依赖 GDI。
+if(WIN32)
+    add_executable(viewer
+        viewer/viewer_main.cpp
+        viewer/PreviewFrame.h
+        viewer/PreviewWindow.cpp
+        viewer/PreviewWindow.h
+    )
+    target_link_libraries(viewer PRIVATE tinyrenderer_lib user32 gdi32)
+    target_compile_definitions(viewer PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    set_target_properties(viewer PROPERTIES
+        CXX_EXTENSIONS OFF
+        VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+
+    include(CTest)
+    if(BUILD_TESTING)
+        add_executable(viewer_frame_test tests/viewer_frame_test.cpp)
+        target_include_directories(viewer_frame_test PRIVATE viewer)
+        target_link_libraries(viewer_frame_test PRIVATE tinyrenderer_lib gdi32)
+        target_compile_definitions(viewer_frame_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+        add_test(NAME viewer.frame COMMAND viewer_frame_test)
+    endif()
+endif()
 
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/Project1 PREFIX Project1 FILES
     ${TINYRENDERER_LIB_SOURCES}

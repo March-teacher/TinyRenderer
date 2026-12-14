@@ -1,5 +1,6 @@
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <iostream>
 #include <algorithm>
 #include "scene.h"
@@ -205,5 +206,7 @@ TGAImage Scene::render(const RenderOptions& opt, TGAImage* depth_out) const {
         return downsample(depth_to_image(target), ss);
 
     // ── 第三趟（纯图像处理）：降采样 ──────────────────────────────────────
+    // 预览使用 1 倍采样，直接移交颜色缓冲，避免从 downsample 的 const 引用复制整帧。
+    if (ss == 1) return std::move(target.color);
     return downsample(target.color, ss);
 }

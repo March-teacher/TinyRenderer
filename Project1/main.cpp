@@ -28,6 +28,7 @@
 #include "shaders.h"
 #include "scene.h"
 #include "image_io.h"
+#include "render_presets.h"
 
 constexpr TGAColor white = { 255, 255, 255, 255 }; // attention, BGRA order
 constexpr TGAColor green = { 0, 255,   0, 255 };
@@ -164,8 +165,6 @@ static TGAImage render_wireframe(const Scene& scene, const RenderOptions& opt) {
 // ─────────────────────────────────────────────────────────────────────────────
 namespace {
 
-    constexpr const char* default_model_path = "obj/luotianyi/luotianyi.obj";
-
     // 用固定的程序名而不是 argv[0]：argv[0] 是操作系统按本地代码页给的字节串，
     // 而我们已经把控制台切到 UTF-8，直接打印含中文路径的 argv[0] 会显示成乱码。
     void print_usage() {
@@ -286,15 +285,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-spec")       opt.spec = false;
         else if (a == "--shininess")     opt.shininess = std::atof(need_value(i, "--shininess"));
         else if (a == "--checker")       force_checker = true;
-        else if (a == "--mmd") {
-            // PMX/MMD 材质通常由 Toon Shader、较强环境光和双面薄片组成；
-            // OBJ/MTL 无法携带这些语义，用一组保守参数避免皮肤塑料高光、
-            // 过黑的自阴影以及发片/飘带因背面剔除而消失。
-            opt.ambient = 0.62;
-            opt.spec    = false;
-            opt.shadow  = false;
-            opt.cull    = false;
-        }
+        else if (a == "--mmd")           apply_mmd_preset(opt);
         else if (a == "--eye")    { if (!parse_vec3(need_value(i, "--eye"),    opt.eye))    { std::cerr << "[错误] --eye 格式应为 x,y,z" << std::endl; return 1; } }
         else if (a == "--center") { if (!parse_vec3(need_value(i, "--center"), opt.center)) { std::cerr << "[错误] --center 格式应为 x,y,z" << std::endl; return 1; } }
         else if (a == "--up")     { if (!parse_vec3(need_value(i, "--up"),     opt.up))     { std::cerr << "[错误] --up 格式应为 x,y,z" << std::endl; return 1; } }
@@ -314,10 +305,7 @@ int main(int argc, char** argv) {
 
     if (model_paths.empty() && argc == 1) {
         model_paths.push_back(default_model_path);
-        opt.ambient = 0.62;
-        opt.spec    = false;
-        opt.shadow  = false;
-        opt.cull    = false;
+        apply_mmd_preset(opt);
     }
 
     // ── 参数合法性检查 ────────────────────────────────────────────────────

@@ -10,6 +10,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #include <cstdint>
 #include <fstream>
+#include <span>
 #include <vector>
 
 #pragma pack(push,1)
@@ -67,6 +68,9 @@ struct TGAImage {
     int width()  const;
     int height() const;
     int bytespp() const; // 每像素字节数，取值同 Format 枚举（1/3/4）
+
+    // 借用连续像素，行间没有填充。图像被替换、重新加载或销毁后须重新取视图。
+    std::span<const std::uint8_t> pixels() const noexcept { return data; }
 private:
     // RLE 是 Run-Length Encoding（游程编码）：把连续相同像素压缩成"重复次数 + 像素"。
     // TGA 的 RLE 规则很简单，适合教学项目自己实现。

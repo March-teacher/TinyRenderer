@@ -5,7 +5,7 @@ ssloy/tinyrenderer 的学习思路，从画线和三角形填充开始，逐步�
 深度测试、纹理采样和基础光照，最后将渲染结果保存为 PNG 或 TGA 图片。
 
 渲染过程由 CPU 完成，不调用 OpenGL、DirectX 或 Vulkan，也不需要额外安装第三方库。
-目前项目通过命令行运行，主要用于学习和演示基础渲染流程。
+除命令行导出图片外，Windows 下也可用 [viewer](#窗口预览) 直接查看内存中的渲染结果。
 
 ![渲染效果](docs/hero_diablo.png)
 
@@ -44,6 +44,7 @@ ssloy/tinyrenderer 的学习思路，从画线和三角形填充开始，逐步�
 | 阴影与抗锯齿接入 | `scene.cpp`、`shaders.cpp` | 对比阴影开关与不同 SSAA 倍率 |
 | 角色素材适配与问题修复 | `texture.cpp`、`shaders.cpp`、`main.cpp` | 修正纹理 V 方向、光照颜色空间，并提供 MMD 参数预设 |
 | 构建和使用说明整理 | `CMakeLists.txt`、`build.bat`、`docs/` | 从源码构建并复现示例图片 |
+| CPU 帧缓冲预览 | `viewer/`、`tests/viewer_frame_test.cpp` | 调整窗口尺寸，检查画面比例和像素行对齐 |
 
 这些内容是当前代码的实现范围，不代表实现了完整游戏引擎或 MMD 渲染系统。
 我更希望通过演示说明数据如何流动，以及遇到贴图错位、画面偏暗等问题时如何定位原因。
@@ -179,13 +180,29 @@ cmake -S . -B build\cmake-vs -A x64
 cmake --build build\cmake-vs --config Release
 ```
 
-CMake 会生成 `tinyrenderer_lib` 和 `renderer` 两个 target：核心渲染代码放在库中，命令行入口单独链接该库。后续添加单元测试时，可以直接复用 `tinyrenderer_lib`。
-CMake 生成的 Visual Studio 工程同样带有默认调试参数：`obj\luotianyi\luotianyi.obj --mmd`。
+`renderer` 和 Windows 下的 `viewer` 共享核心库 `tinyrenderer_lib`。
+CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `obj\luotianyi\luotianyi.obj --mmd`，两个程序的调试工作目录均为仓库根目录。
 
 上述命令适用于 Visual Studio 生成器。构建后可从仓库根目录运行
 `build\cmake-vs\Release\renderer.exe`。
 
 如果 `cmake` 不在 `PATH` 中，可以使用 Visual Studio 自带的 CMake，或将其所在目录加入 `PATH`。
+
+### 窗口预览
+
+预览器使用 Win32 和 GDI，建议在 Windows 10 1703 或更新系统上运行。请用上述 CMake 方式构建，原有 `TinyRenderer.slnx` 和 `build.bat` 仍用于离线渲染。在仓库根目录运行以下任一示例。
+
+```powershell
+.\build\cmake-vs\Release\viewer.exe
+.\build\cmake-vs\Release\viewer.exe obj\african_head\african_head.obj obj\african_head\african_head_eye_inner.obj
+.\build\cmake-vs\Release\viewer.exe obj\luotianyi\luotianyi.obj --mmd
+```
+
+无参数时加载洛天依并应用 MMD 预设。预览采用 Phong、1 倍采样并关闭阴影，初始客户区为 960×640。
+拖动窗口边框时等比显示缓存帧，松开后根据新画幅重新渲染，内部图像长边最多 1600 像素。
+按 `Esc` 或关闭窗口退出。第一阶段仅支持固定相机，预览过程不写出图片。
+
+默认构建会启用 `viewer.frame` 测试。运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure` 可用 GDI 内存位图检查行对齐、颜色、方向和留边，不需要打开窗口。
 
 ### 运行
 
@@ -453,6 +470,11 @@ Project1/
 ├── shaders.h/cpp   ★ 各种着色器：Depth / Flat / Gouraud / Phong / Debug
 ├── scene.h/cpp     场景组装与渲染流程编排（阴影趟 → 主趟 → 降采样）
 └── main.cpp        命令行解析、线框渲染，以及最早期的画线函数演进过程
+
+viewer/
+├── viewer_main.cpp    解析模型路径、加载和准备场景
+├── PreviewWindow.*    Win32 消息循环与按需渲染
+└── PreviewFrame.h     管理缓存帧、行对齐和 GDI 显示
 ```
 
 主要职责可以概括为：
@@ -508,7 +530,7 @@ model       管理网格、材质与纹理资源
 | PNG 只用 deflate 的 stored 块 | 输出文件比真正压缩的 PNG 大数倍 | 实现 LZ77 + 霍夫曼编码；或用 `-o x.tga`（自带 RLE，文件小得多） |
 | 无 SSAO / 全局光照 | 凹陷处缺少接触阴影，画面偏"平" | 屏幕空间环境光遮蔽，或路径追踪 |
 
-此外，目前没有实时预览窗口、骨骼动画和完整的 MMD 材质支持，MTL 也只读取部分常用字段。
+窗口预览尚未接入轨道相机和交互式着色切换。当前没有骨骼动画和完整的 MMD 材质支持，MTL 也只读取部分常用字段。
 
 后续我希望先完善参数检查、素材加载报错和基础测试，再逐步尝试透明贴图裁切、mipmap 等功能。
 现阶段更重要的目标，是能解释清楚已有实现，定位渲染问题，并验证修改是否有效。
