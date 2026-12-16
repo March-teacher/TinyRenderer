@@ -65,7 +65,27 @@ set_target_properties(renderer PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-# Win32 只负责窗口与像素显示，离线渲染器和核心库不依赖 GDI。
+# 轨道相机只依赖渲染器的数学类型，允许在无窗口的环境中测试交互计算。
+include(CTest)
+if(WIN32 OR BUILD_TESTING)
+    add_library(viewer_camera STATIC viewer/OrbitCamera.cpp viewer/OrbitCamera.h)
+    target_include_directories(viewer_camera PUBLIC viewer Project1)
+    target_link_libraries(viewer_camera PUBLIC tinyrenderer_options)
+    set_target_properties(viewer_camera PROPERTIES CXX_EXTENSIONS OFF)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(orbit_camera_test tests/orbit_camera_test.cpp)
+    target_link_libraries(orbit_camera_test PRIVATE viewer_camera tinyrenderer_lib)
+    add_test(NAME viewer.orbit_camera COMMAND orbit_camera_test)
+
+    add_executable(camera_render_test tests/camera_render_test.cpp)
+    target_link_libraries(camera_render_test PRIVATE viewer_camera tinyrenderer_lib)
+    add_test(NAME viewer.camera_render COMMAND camera_render_test
+             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
+# Win32 只负责窗口、输入与像素显示，离线渲染器和核心库不依赖 GDI。
 if(WIN32)
     add_executable(viewer
         viewer/viewer_main.cpp
@@ -73,14 +93,13 @@ if(WIN32)
         viewer/PreviewWindow.cpp
         viewer/PreviewWindow.h
     )
-    target_link_libraries(viewer PRIVATE tinyrenderer_lib user32 gdi32)
+    target_link_libraries(viewer PRIVATE tinyrenderer_lib viewer_camera user32 gdi32)
     target_compile_definitions(viewer PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
     set_target_properties(viewer PROPERTIES
         CXX_EXTENSIONS OFF
         VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
 
-    include(CTest)
     if(BUILD_TESTING)
         add_executable(viewer_frame_test tests/viewer_frame_test.cpp)
         target_include_directories(viewer_frame_test PRIVATE viewer)

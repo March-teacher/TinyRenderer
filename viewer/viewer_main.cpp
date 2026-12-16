@@ -41,7 +41,8 @@ int wmain(int argc, wchar_t** argv) try {
         const std::wstring_view arg(argv[i]);
         if (arg == L"--help" || arg == L"-h") {
             std::cout << "用法: viewer.exe [--mmd] [模型.obj ...]\n"
-                         "无参数时预览洛天依。缩放窗口可调整画幅，Esc 退出。\n";
+                         "无参数时预览洛天依。左键拖动环绕，右键拖动平移，滚轮拉近或拉远。\n"
+                         "R 恢复初始相机，缩放窗口可调整画幅，Esc 退出。\n";
             return 0;
         }
         if (arg == L"--mmd") {
@@ -73,9 +74,10 @@ int wmain(int argc, wchar_t** argv) try {
         return 1;
     }
 
-    // prepare 会直接变换模型顶点。场景只准备一次，改变窗口大小时仅更新投影。
+    // prepare 会直接变换模型顶点。场景只准备一次，交互期间只更新相机和画幅。
     scene.prepare(options);
-    return run_preview(scene, options, L"TinyRenderer | " + paths.front().filename().wstring());
+    return run_preview(scene, options, L"TinyRenderer | " + paths.front().filename().wstring() +
+                       L"  ·  左键环绕   右键平移   滚轮缩放   R 复位   Esc 退出");
 } catch (const std::exception& error) {
     std::cerr << "预览失败: " << error.what() << '\n';
     return 1;

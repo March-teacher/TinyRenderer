@@ -12,7 +12,19 @@
 
 成功后生成 `renderer.exe`。CMake 和 Visual Studio 解决方案的使用方法见 [README](../README.md#快速开始)。当前代码仍有旧画线示例的数值转换警告，构建可以完成。
 
-## 三步演示
+## 窗口演示
+
+按 [CMake 构建说明](../README.md#窗口预览) 生成预览器，在仓库根目录运行。
+
+```powershell
+.\build\cmake-vs\Release\viewer.exe obj\african_head\african_head.obj obj\african_head\african_head_eye_inner.obj
+```
+
+1. 左键拖到侧面，观察眼球和头部保持对齐。模型只在加载后统一归一化一次。
+2. 右键把眼睛移到画面中央，向前滚动放大，再左键环绕。观察目标已随平移改变。
+3. 按 `R` 恢复初始构图。保持窗口大小不变时，复位画面应与首帧一致。按 `Esc` 退出。
+
+## 离线三步演示
 
 首先运行默认素材：
 
