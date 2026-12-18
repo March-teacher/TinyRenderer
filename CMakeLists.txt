@@ -24,6 +24,7 @@ set(TINYRENDERER_LIB_SOURCES
     Project1/shaders.cpp
     Project1/texture.cpp
     Project1/tgaimage.cpp
+    Project1/wireframe.cpp
 )
 
 set(TINYRENDERER_HEADERS
@@ -83,6 +84,12 @@ if(BUILD_TESTING)
     target_link_libraries(camera_render_test PRIVATE viewer_camera tinyrenderer_lib)
     add_test(NAME viewer.camera_render COMMAND camera_render_test
              WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_executable(render_debug_test tests/render_debug_test.cpp viewer/RenderDebug.h)
+    target_include_directories(render_debug_test PRIVATE viewer)
+    target_link_libraries(render_debug_test PRIVATE tinyrenderer_lib)
+    add_test(NAME viewer.render_debug COMMAND render_debug_test
+             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
 # Win32 只负责窗口、输入与像素显示，离线渲染器和核心库不依赖 GDI。
@@ -92,6 +99,7 @@ if(WIN32)
         viewer/PreviewFrame.h
         viewer/PreviewWindow.cpp
         viewer/PreviewWindow.h
+        viewer/RenderDebug.h
     )
     target_link_libraries(viewer PRIVATE tinyrenderer_lib viewer_camera user32 gdi32)
     target_compile_definitions(viewer PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)

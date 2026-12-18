@@ -8,7 +8,7 @@
 // 一次完整渲染的流程：
 //   1. 加载若干模型 → 统一归一化到单位立方体（保持模型之间的相对位置）
 //   2. 可选地加一块程序化地板（用来接住阴影）
-//   3. 阴影趟：以光源为相机渲染深度图，并记下"世界空间 → 阴影图"的矩阵
+//   3. 线框直接走边线绘制。仅 Phong 开启阴影时先从光源视角生成深度图
 //   4. 主趟：以真实相机在 ssaa 倍分辨率下渲染
 //   5. 把主趟结果盒式降采样回目标分辨率（抗锯齿）
 // ─────────────────────────────────────────────────────────────────────────────
@@ -53,6 +53,7 @@ struct RenderOptions {
 
 class Scene {
     std::vector<Model> models_;
+    TGAImage render_wireframe(const RenderOptions& opt) const;
 
 public:
     // 加载一个模型；返回是否成功。失败时不会把模型加进场景。
@@ -79,8 +80,7 @@ public:
     // 设置本趟渲染的三个全局矩阵（供主趟和线框模式共用）
     void setup_camera(const RenderOptions& opt, int w, int h) const;
 
-    // 执行完整渲染（阴影趟 + 主趟 + 降采样），返回最终图像。
-    // 线框模式不走这里，由 main.cpp 单独处理。
-    // depth_out 非空时，额外输出主趟的深度可视化图（已降采样）。
+    // 离线与窗口共用这个入口。线框只画边，实体走光栅化管线。
+    // depth_out 非空时额外写入主趟深度可视化图。线框模式将 *depth_out 置为空图。
     TGAImage render(const RenderOptions& opt, TGAImage* depth_out = nullptr) const;
 };

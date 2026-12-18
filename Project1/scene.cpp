@@ -3,6 +3,7 @@
 #include <utility>
 #include <iostream>
 #include <algorithm>
+#include <stdexcept>
 #include "scene.h"
 
 bool Scene::add_model(const std::string& path, const bool force_checker) {
@@ -105,11 +106,11 @@ namespace {
         case ShaderMode::Gouraud: return std::make_unique<GouraudShader>(model, light);
         case ShaderMode::Normal:  return std::make_unique<DebugShader>(model, DebugShader::Kind::Normal);
         case ShaderMode::UV:      return std::make_unique<DebugShader>(model, DebugShader::Kind::UV);
-        case ShaderMode::Depth:   // 深度模式只要把深度缓冲填出来，用最便宜的着色器即可
-        case ShaderMode::Phong:
-        case ShaderMode::Wire:
-        default:                  return std::make_unique<PhongShader>(model, light);
+        case ShaderMode::Depth:   return std::make_unique<DepthShader>(model);
+        case ShaderMode::Phong:   return std::make_unique<PhongShader>(model, light);
+        case ShaderMode::Wire:    break; // 线框在 Scene::render 入口已经分流。
         }
+        throw std::logic_error("Expected a triangle shader");
     }
 
     // 把一个模型的所有三角形喂给光栅化器
@@ -127,6 +128,11 @@ namespace {
 } // namespace
 
 TGAImage Scene::render(const RenderOptions& opt, TGAImage* depth_out) const {
+    if (opt.mode == ShaderMode::Wire) {
+        if (depth_out) *depth_out = {};
+        return render_wireframe(opt);
+    }
+
     // 超采样：先按放大后的分辨率渲染，最后再缩回去
     const int ss = std::clamp(opt.ssaa, 1, 4);
     const int w  = opt.width  * ss;
@@ -146,7 +152,8 @@ TGAImage Scene::render(const RenderOptions& opt, TGAImage* depth_out) const {
     // 用 unique_ptr 是因为 shadow_map 指针要在主趟期间保持有效，
     // 而它只在开启阴影时才存在。
     std::unique_ptr<RenderTarget> shadow_target;
-    if (opt.shadow) {
+    // 只有 PhongShader 查询阴影图。保留用户开关，调试视图直接跳过光源趟。
+    if (opt.shadow && opt.mode == ShaderMode::Phong) {
         // 阴影贴图本质上是一张"从光源看过去的深度图"。
         // 主渲染时，只要某个像素比这张图里记录的最近深度更远，就说明它被遮住了。
         vec3 vmin, vmax;
@@ -199,11 +206,16 @@ TGAImage Scene::render(const RenderOptions& opt, TGAImage* depth_out) const {
         draw_model(m, *shader, target, opt.cull);
     }
 
-    if (depth_out) *depth_out = downsample(depth_to_image(target), ss);
-
-    // 深度模式下，我们要的就是深度图本身
-    if (opt.mode == ShaderMode::Depth)
-        return downsample(depth_to_image(target), ss);
+    // 深度视图与 --dump-depth 共享一次可视化，避免重复扫描整个深度缓冲。
+    if (depth_out || opt.mode == ShaderMode::Depth) {
+        TGAImage depth = depth_to_image(target);
+        if (ss > 1) depth = downsample(depth, ss);
+        if (opt.mode == ShaderMode::Depth) {
+            if (depth_out) *depth_out = depth;
+            return depth;
+        }
+        *depth_out = std::move(depth);
+    }
 
     // ── 第三趟（纯图像处理）：降采样 ──────────────────────────────────────
     // 预览使用 1 倍采样，直接移交颜色缓冲，避免从 downsample 的 const 引用复制整帧。

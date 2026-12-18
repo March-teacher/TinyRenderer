@@ -19,6 +19,8 @@ class PreviewFrame {
 public:
     int width() const { return bitmap_.bmiHeader.biWidth; }
     int height() const { return bitmap_.bmiHeader.biHeight; }
+    // 截图直接借用原始 BGR 帧。GDI 所需的行填充和缩放留边都不写入 PNG。
+    const TGAImage& image() const { return image_; }
 
     void set(TGAImage image) {
         if (image.bytespp() != TGAImage::RGB || image.width() <= 0 || image.height() <= 0)
@@ -35,14 +37,13 @@ public:
         // DIB 的每一行必须从 4 字节边界开始。例如 801 像素占 2403 字节，需补 1 字节。
         const size_t row = static_cast<size_t>(width()) * 3;
         const size_t stride = (row + 3) & ~size_t{3};
+        image_ = std::move(image);
         if (stride == row) {
             padded_.clear();
-            image_ = std::move(image);
             return;
         }
-        image_ = {};
         padded_.assign(stride * height(), 0);
-        const auto src = image.pixels();
+        const auto src = image_.pixels();
         for (int y = 0; y < height(); ++y)
             std::memcpy(padded_.data() + y * stride, src.data() + y * row, row);
     }

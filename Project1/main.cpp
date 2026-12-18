@@ -1,12 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// main —— 命令行入口与线框渲染
-//
-// 这个文件保留了整个项目最早期的那部分代码：从"用参数方程画线"一路优化到
-// "全整数 Bresenham"的四个版本。它们不是死代码，线框模式仍然在用最终版的
-// line()，前三个版本作为推导过程留在这里。
-//
-// 除此之外，本文件只负责两件事：解析命令行参数，以及把工作分派给 Scene。
-// 真正的渲染逻辑在 our_gl.cpp（光栅化）、shaders.cpp（着色）、scene.cpp（流程）。
+// main —— 离线渲染入口。解析命令行、准备场景、保存图像。
+// line1 到 line3 保留画线算法的推导过程。最终的整数 Bresenham 在 wireframe.cpp，
+// 命令行与预览窗口都通过 Scene::render 选择线框或实体管线。
 // ─────────────────────────────────────────────────────────────────────────────
 #include <cmath>
 #include <cstdlib>
@@ -14,7 +9,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
-#include <tuple>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -29,12 +24,6 @@
 #include "scene.h"
 #include "image_io.h"
 #include "render_presets.h"
-
-constexpr TGAColor white = { 255, 255, 255, 255 }; // attention, BGRA order
-constexpr TGAColor green = { 0, 255,   0, 255 };
-constexpr TGAColor red = { 0,   0, 255, 255 };
-constexpr TGAColor blue = { 255, 128,  64, 255 };
-constexpr TGAColor yellow = { 0, 200, 255, 255 };
 
 void line1(int ax, int ay, int bx, int by, TGAImage& framebuffer, TGAColor color) {
     // 直接用参数方程方法画 两个问题 参数细致度须于像素点数匹配 点的传入顺序会影响着色顺序（造成覆盖问题）
@@ -75,89 +64,6 @@ void line3(int ax, int ay, int bx, int by, TGAImage& framebuffer, TGAColor color
 		if (steep) framebuffer.set(y, x, color);
 		else framebuffer.set(x, y, color);
 	}
-}
-
-// 最终优化的线条绘制 全整数光栅化绘制（计算机内的浮点数计算要更复杂）将line2的两个浮点数计算合并（消除参数t）并转化为整数计算
-void line(int ax, int ay, int bx, int by, TGAImage& framebuffer, TGAColor color) {
-	bool steep = std::abs(ax - bx) < std::abs(ay - by);
-	if (steep) {
-		std::swap(ax, ay);
-		std::swap(bx, by);
-	}
-	if (ax > bx) {
-		std::swap(ax, bx);
-		std::swap(ay, by);
-	}
-	int y = ay;
-	int ierror = 0;
-	for (int x = ax; x <= bx; x++) {
-		if (steep) // if transposed, de−transpose
-			framebuffer.set(y, x, color);
-		else
-			framebuffer.set(x, y, color);
-		ierror += 2 * std::abs(by - ay);
-		y += (by > ay ? 1 : -1) * (ierror > bx - ax);
-		ierror -= 2 * (bx - ax) * (ierror > bx - ax);
-	}
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// 顶点投影
-//
-// 项目最初这里是一个写死的正交投影：直接把 [-1,1] 的 x,y 线性拉到屏幕上，
-// 相机既不能移动也不会有近大远小。现在改成走和实体渲染完全相同的变换链
-//（ModelView → Projection → 透视除法 → Viewport），线框因此也能自由转视角。
-//
-// 返回 false 表示该顶点落在近平面之外（w <= 0，即跑到相机背后了），
-// 此时它的投影坐标没有意义，调用方应当直接丢弃相关线段。
-// ─────────────────────────────────────────────────────────────────────────────
-static bool project(const vec3& world, int& out_x, int& out_y) {
-    const vec4 clip = ProjectionMatrix * (ModelView * embed<4>(world, 1.0));
-    if (clip.w <= 1e-6) return false;                  // 在相机平面上或背后
-    const vec3 screen = proj<3>(ViewportMatrix * (clip / clip.w));
-    out_x = static_cast<int>(std::lround(screen.x));
-    out_y = static_cast<int>(std::lround(screen.y));
-    return true;
-}
-
-// 线框渲染：把每个三角形的三条边和 OBJ 里的 "l" 线段都画出来。
-//
-// 线框没有深度测试，所有边一视同仁地叠在一起，因此背面的边也会透过来——
-// 这恰恰是它作为"检查拓扑"工具的价值所在，也是对比之下最能说明
-// z-buffer 到底解决了什么问题的一张图。
-static TGAImage render_wireframe(const Scene& scene, const RenderOptions& opt) {
-    const int ss = (opt.ssaa < 1 ? 1 : (opt.ssaa > 4 ? 4 : opt.ssaa));
-    const int w = opt.width * ss, h = opt.height * ss;
-
-    scene.setup_camera(opt, w, h);
-
-    TGAImage framebuffer(w, h, TGAImage::RGB);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++)
-            framebuffer.set(x, y, opt.background);
-
-    for (const Model& model : scene.models()) {
-        for (int i = 0; i < model.nfaces(); i++) {
-            int x[3], y[3];
-            bool ok = true;
-            for (int v = 0; v < 3; v++)
-                ok = project(model.vert(i, v), x[v], y[v]) && ok;
-            if (!ok) continue;                          // 有顶点在相机背后，整个三角形跳过
-            line(x[0], y[0], x[1], y[1], framebuffer, red);
-            line(x[1], y[1], x[2], y[2], framebuffer, red);
-            line(x[2], y[2], x[0], y[0], framebuffer, red);
-        }
-
-        for (int i = 0; i < model.nlines(); i++) {
-            int x[2], y[2];
-            bool ok = true;
-            for (int v = 0; v < 2; v++)
-                ok = project(model.linevert(i, v), x[v], y[v]) && ok;
-            if (ok) line(x[0], y[0], x[1], y[1], framebuffer, yellow);
-        }
-    }
-
-    return downsample(framebuffer, ss);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -346,15 +252,10 @@ int main(int argc, char** argv) {
     std::cerr << "正在渲染 " << opt.width << "x" << opt.height
               << "（超采样 " << opt.ssaa << "x）..." << std::endl;
 
-    TGAImage result;
+    if (opt.mode == ShaderMode::Wire && opt.shadow)
+        std::cerr << "[提示] 线框模式不参与光照，已忽略阴影设置" << std::endl;
     TGAImage depth_image;
-    if (opt.mode == ShaderMode::Wire) {
-        // 线框走独立路径：它不需要 z-buffer，也不需要着色器
-        if (opt.shadow) std::cerr << "[提示] 线框模式不参与光照，已忽略阴影设置" << std::endl;
-        result = render_wireframe(scene, opt);
-    } else {
-        result = scene.render(opt, depth_output.empty() ? nullptr : &depth_image);
-    }
+    const TGAImage result = scene.render(opt, depth_output.empty() ? nullptr : &depth_image);
 
     // ── 写出 ──────────────────────────────────────────────────────────────
     if (!save_image(result, output)) {

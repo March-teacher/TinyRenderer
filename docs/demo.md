@@ -22,7 +22,21 @@
 
 1. 左键拖到侧面，观察眼球和头部保持对齐。模型只在加载后统一归一化一次。
 2. 右键把眼睛移到画面中央，向前滚动放大，再左键环绕。观察目标已随平移改变。
-3. 按 `R` 恢复初始构图。保持窗口大小不变时，复位画面应与首帧一致。按 `Esc` 退出。
+3. 按 `R` 恢复初始构图。依次按 `1`、`2`、`3`、`4`，在相同角度比较网格、面法线、逐顶点光照与逐像素光照。
+4. 在 Phong 中按 `N`、`S` 分别对照法线贴图和阴影。按 `D`、`U`、`V` 查看深度、UV、插值法线，再按一次 `V` 返回 Phong。观察先前的开关是否保留。
+5. 拖动相机，观察标题中的内部尺寸、渲染毫秒数、FPS 和输入三角形总数。停止操作后 FPS 回到 `--`。按 F1 查看帮助，Esc 退出。
+
+## 对照预览截图与命令行结果
+
+从仓库根目录运行上面的双模型示例。保持初始画幅和机位，按 `D` 再按 `F12`。确认标题显示 960×640，文件路径以标题提示为准。以下命令使用同一组模型和尺寸。
+
+```powershell
+.\build\cmake-vs\Release\renderer.exe obj\african_head\african_head.obj obj\african_head\african_head_eye_inner.obj -w 960 -H 640 --ssaa 1 --no-shadow -s depth -o build\depth-reference.png
+$capture = Get-ChildItem -File .\captures\frame-*.png | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+(Get-FileHash -LiteralPath $capture.FullName).Hash -eq (Get-FileHash -LiteralPath .\build\depth-reference.png).Hash
+```
+
+相同构建下预期为 `True`。若尺寸不同，将命令中的宽高替换为标题值。截图只保存渲染器颜色图，拖动期间会得到较低分辨率的结果。
 
 ## 离线三步演示
 

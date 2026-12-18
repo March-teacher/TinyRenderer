@@ -371,6 +371,7 @@ FodyWeavers.xsd
 # git 不允许在父目录被排除的情况下重新包含其中的文件。
 !obj/
 !obj/**
+!tests/fixtures/clip-lines.obj
 
 # 构建产物
 renderer.exe
@@ -389,3 +390,4 @@ out/
 output.png
 output.tga
 framebuffer.tga
+/captures/

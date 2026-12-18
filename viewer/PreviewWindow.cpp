@@ -1,24 +1,80 @@
 #include "PreviewWindow.h"
 #include "OrbitCamera.h"
 #include "PreviewFrame.h"
-#include "scene.h"
+#include "RenderDebug.h"
+#include "image_io.h"
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <iterator>
+#include <sstream>
 #include <system_error>
 #include <windowsx.h>
 
 namespace {
     enum class Drag { None, Orbit, Pan };
     constexpr UINT_PTR wheel_timer = 1;
+    constexpr UINT_PTR idle_timer = 2;
     constexpr UINT wheel_idle_ms = 150;
+    constexpr UINT stats_idle_ms = 1000;
+    using Clock = std::chrono::steady_clock;
 
     struct WindowState {
         OrbitCamera camera;
+        RenderDebug debug;
         PreviewFrame frame;
+        FrameRate rate;
+        double render_ms = 0;
+        std::wstring notice;
+        bool save_requested = false;
+        bool title_dirty = false;
+        bool help_requested = false;
         Drag drag = Drag::None;
         POINT last{};
         bool scrolling = false;
         bool resizing = false;
         bool dirty = true;
     };
+
+    void update_title(HWND hwnd, const WindowState& state, const std::wstring& model_name) {
+        const auto settings = state.debug.settings();
+        std::wostringstream title;
+        title << L"TinyRenderer | ";
+        if (!state.notice.empty()) title << state.notice << L" | ";
+        title << state.debug.name();
+        if (settings.mode == ShaderMode::Phong) {
+            title << L"  N:" << (!state.debug.has_normal_map() ? L"无贴图" : settings.normal_map ? L"开" : L"关")
+                  << L" S:" << (settings.shadow ? L"开" : L"关");
+        }
+        title << L" | " << state.frame.width() << L"×" << state.frame.height()
+              << std::fixed << std::setprecision(1) << L"  " << state.render_ms << L" ms  ";
+        if (state.rate.fps() > 0) title << state.rate.fps();
+        else title << L"--";
+        title << L" FPS  " << state.debug.triangles() << L" tris | F1 帮助 | " << model_name;
+        SetWindowTextW(hwnd, title.str().c_str());
+    }
+
+    // 文件名只用 ASCII，工作目录中的中文不经过窄字符串转码。
+    // 进程号与序号区分并行窗口和连续截图，已存在的名称一律跳过。
+    void save_frame(WindowState& state) {
+        namespace fs = std::filesystem;
+        std::error_code error;
+        fs::create_directories("captures", error);
+        static unsigned sequence = 0;
+        std::string path;
+        while (!error) {
+            path = "captures/frame-" + std::to_string(GetCurrentProcessId()) + "-" +
+                   std::to_string(++sequence) + ".png";
+            if (!fs::exists(path, error)) break;
+        }
+        if (!error && write_png_file(state.frame.image(), path)) {
+            state.notice = L"已保存 " + fs::path(path).wstring();
+            std::cout << "已保存 " << path << std::endl;
+        } else {
+            state.notice = L"截图失败，请检查 captures 目录";
+            std::cerr << "截图失败，请检查 captures 目录和写入权限。\n";
+        }
+    }
 
     // 捕获后，即使指针移出客户区也会收到移动和松键消息。此时坐标可能为负。
     POINT client_point(LPARAM lp) {
@@ -103,6 +159,13 @@ namespace {
             state->dirty = true;
             return 0;
         case WM_TIMER:
+            if (wp == idle_timer) {
+                // 停止交互后只更新标题，不为刷新统计而额外渲染。
+                KillTimer(hwnd, idle_timer);
+                state->rate.reset();
+                state->title_dirty = true;
+                return 0;
+            }
             if (wp == wheel_timer) {
                 end_scroll(hwnd, *state);
                 return 0;
@@ -137,6 +200,20 @@ namespace {
             return 0;
         }
         case WM_KEYDOWN:
+            // 第 30 位表示按键原本已按下。跳过自动重复，避免开关抖动和连续写盘。
+            if (lp & (1L << 30)) return 0;
+            if (wp == VK_F1) {
+                state->help_requested = true;
+                return 0;
+            }
+            if (wp == VK_F12) {
+                state->save_requested = true;
+                return 0;
+            }
+            if (state->debug.key(static_cast<unsigned>(wp))) {
+                state->dirty = true;
+                return 0;
+            }
             if (wp == 'R') {
                 end_drag(hwnd, *state);
                 end_scroll(hwnd, *state);
@@ -150,6 +227,7 @@ namespace {
             }
             break;
         case WM_DESTROY:
+            KillTimer(hwnd, idle_timer);
             end_drag(hwnd, *state);
             end_scroll(hwnd, *state);
             state->dirty = false;
@@ -178,15 +256,28 @@ namespace {
         opt.width = std::max(1L, std::lround(w * scale));
         opt.height = std::max(1L, std::lround(h * scale));
 
-        // opt 的相机仍对应上一帧。同尺寸下也要比较相机，否则连续旋转只会刷新第一帧。
-        if (opt.width == state.frame.width() && opt.height == state.frame.height() &&
+        // opt 的模式和相机仍对应上一帧。先比较，再写回，避免把新模式误判为缓存命中。
+        const RenderSettings settings = state.debug.settings();
+        const bool same_pass = settings == RenderSettings{opt.mode, opt.normal_map, opt.shadow} &&
+            opt.width == state.frame.width() && opt.height == state.frame.height();
+        if (same_pass &&
             same_point(opt.eye, state.camera.eye()) && same_point(opt.center, state.camera.center()))
             return;
+        if (!same_pass) state.rate.reset();
+        settings.apply(opt);
         opt.eye = state.camera.eye();
         opt.center = state.camera.center();
-        state.frame.set(scene.render(opt));
+        // ms 只计 CPU 渲染。FPS 另取实际显示新帧的时间戳，包含输入和显示开销。
+        const auto start = Clock::now();
+        auto image = scene.render(opt);
+        state.render_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        state.frame.set(std::move(image));
+        state.notice.clear();
         InvalidateRect(hwnd, nullptr, FALSE);
         UpdateWindow(hwnd); // 持续移动时及时显示本帧，避免 WM_PAINT 一直排在输入之后。
+        state.rate.presented(Clock::now());
+        if (!SetTimer(hwnd, idle_timer, stats_idle_ms, nullptr)) state.rate.reset();
+        state.title_dirty = true;
     }
 
     [[noreturn]] void window_error(const char* function) {
@@ -194,7 +285,7 @@ namespace {
     }
 }
 
-int run_preview(const Scene& scene, RenderOptions options, const std::wstring& title) {
+int run_preview(const Scene& scene, RenderOptions options, const std::wstring& model_name) {
     // 让 GDI 在物理像素上绘制，避免 Windows 把低分辨率客户区整体放大。
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSW wc{};
@@ -209,8 +300,8 @@ int run_preview(const Scene& scene, RenderOptions options, const std::wstring& t
     RECT rect{0, 0, options.width, options.height};
     if (!AdjustWindowRectExForDpi(&rect, style, FALSE, 0, GetDpiForSystem()))
         window_error("AdjustWindowRectExForDpi");
-    WindowState state{OrbitCamera(options.eye, options.center, options.fov)};
-    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, title.c_str(), style,
+    WindowState state{OrbitCamera(options.eye, options.center, options.fov), RenderDebug(scene, options)};
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"TinyRenderer", style,
                                 CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left,
                                 rect.bottom - rect.top, nullptr, nullptr, wc.hInstance, &state);
     if (!hwnd) window_error("CreateWindowExW");
@@ -221,6 +312,23 @@ int run_preview(const Scene& scene, RenderOptions options, const std::wstring& t
         MSG msg{};
         while (msg.message != WM_QUIT) {
             render_if_needed(hwnd, state, scene, options);
+            // 同一批输入里可以先切换视图再截图。先交付目标帧，再处理文件和对话框。
+            if (state.save_requested && state.frame.width() > 0 && !state.dirty) {
+                state.save_requested = false;
+                save_frame(state);
+                state.title_dirty = true;
+            }
+            if (state.title_dirty) {
+                state.title_dirty = false;
+                update_title(hwnd, state, model_name);
+            }
+            if (state.help_requested) {
+                state.help_requested = false;
+                wchar_t help[sizeof(preview_help)]{};
+                MultiByteToWideChar(CP_UTF8, 0, preview_help, -1, help, static_cast<int>(std::size(help)));
+                MessageBoxW(hwnd, help, L"TinyRenderer · 快捷键", MB_OK | MB_ICONINFORMATION);
+                continue; // 模态对话框可能触发失焦或计时器，重新检查画质和统计状态。
+            }
             // 空闲时阻塞等待。一次 WM_PAINT 只显示图像，不会触发新的渲染。
             const int status = GetMessageW(&msg, nullptr, 0, 0);
             if (status == -1) window_error("GetMessageW");
@@ -232,7 +340,8 @@ int run_preview(const Scene& scene, RenderOptions options, const std::wstring& t
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
                 MSG next{};
-                if (count == max_batch || !PeekMessageW(&next, nullptr, 0, 0, PM_REMOVE)) break;
+                if (state.save_requested || state.help_requested || count == max_batch ||
+                    !PeekMessageW(&next, nullptr, 0, 0, PM_REMOVE)) break;
                 msg = next;
             }
         }

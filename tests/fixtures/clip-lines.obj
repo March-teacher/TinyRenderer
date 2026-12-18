@@ -1,0 +1,7 @@
+# Camera at the origin facing -Z. The first line enters the frustum, the second stays behind it.
+v -0.4 0 1
+v 0.4 0 -2
+v -0.3 0.2 1
+v 0.3 0.2 1
+l 1 2
+l 3 4

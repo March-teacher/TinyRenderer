@@ -18,6 +18,13 @@ namespace {
                 for (int x = 0; x < width; ++x)
                     image.set(x, y, pattern(x, y));
             frame.set(std::move(image));
+            // 截图依赖没有 GDI 行填充的原图。奇数宽度和对齐宽度都要保留。
+            const auto& source = frame.image();
+            if (source.pixels().size() != static_cast<size_t>(width * height * 3)) return false;
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                    for (int c = 0; c < 3; ++c)
+                        if (source.get(x, y)[c] != pattern(x, y)[c]) return false;
 
             // 同一缓存重复重绘，分别检查原尺寸、上下留边和左右留边。
             for (const SIZE size : {SIZE{width, height}, SIZE{width, height + 4}, SIZE{width + 4, height}}) {

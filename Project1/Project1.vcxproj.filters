@@ -33,6 +33,9 @@
     <ClCompile Include="scene.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="wireframe.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="texture.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
