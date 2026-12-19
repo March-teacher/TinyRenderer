@@ -17,7 +17,8 @@ namespace {
             for (int y = 0; y < height; ++y)
                 for (int x = 0; x < width; ++x)
                     image.set(x, y, pattern(x, y));
-            frame.set(std::move(image));
+            frame.set(image);
+            if (&frame.image() != &image) return false; // 对齐和补行两种路径都保留原图引用。
             // 截图依赖没有 GDI 行填充的原图。奇数宽度和对齐宽度都要保留。
             const auto& source = frame.image();
             if (source.pixels().size() != static_cast<size_t>(width * height * 3)) return false;

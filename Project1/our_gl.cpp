@@ -1,6 +1,7 @@
 #include <cmath>
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 #include "our_gl.h"
 
 // 三个全局矩阵的定义，初值为单位阵（等价于"什么都不变换"）
@@ -85,13 +86,25 @@ void viewport(const int x, const int y, const int w, const int h) {
 // ─────────────────────────────────────────────────────────────────────────────
 // 渲染目标
 // ─────────────────────────────────────────────────────────────────────────────
-RenderTarget::RenderTarget(const int width, const int height, const TGAColor background)
-    : color(width, height, TGAImage::RGB),
-      depth(static_cast<std::size_t>(width) * height, kFarDepth),
-      w(width), h(height) {
-    for (int j = 0; j < height; j++)
-        for (int i = 0; i < width; i++)
-            color.set(i, j, background);
+RenderTarget::RenderTarget(int width, int height, TGAColor background) {
+    reset(width, height, background);
+}
+
+void RenderTarget::reset(int width, int height, TGAColor background) {
+    color.reset_rgb(width, height, background);
+    w = width;
+    h = height;
+    // resize(n, kFarDepth) 不会覆盖已有元素。每一帧都必须清掉上一帧的遮挡关系。
+    depth.assign(static_cast<std::size_t>(w) * h, kFarDepth);
+}
+
+void RenderTarget::reset_depth_only(int width, int height) {
+    if (width <= 0 || height <= 0 || static_cast<std::size_t>(width) > depth.max_size() / height)
+        throw std::invalid_argument("Invalid depth target dimensions");
+    color = {};
+    w = width;
+    h = height;
+    depth.assign(static_cast<std::size_t>(w) * h, kFarDepth);
 }
 
 namespace {
@@ -174,6 +187,8 @@ namespace {
         xmin = std::max(0, xmin); ymin = std::max(0, ymin);
         xmax = std::min(target.w - 1, xmax); ymax = std::min(target.h - 1, ymax);
 
+        // 阴影目标没有颜色附件。保留 fragment 的丢弃语义，仅省去颜色写入。
+        const bool write_color = !target.color.pixels().empty();
         for (int y = ymin; y <= ymax; y++) {
             for (int x = xmin; x <= xmax; x++) {
                 // 采样点取像素中心，避免相邻三角形在共享边上反复命中同一像素
@@ -223,7 +238,7 @@ namespace {
                 if (!shader.fragment(bar, color)) continue; // 着色器主动丢弃该片元
 
                 target.depth[idx] = z;
-                target.color.set(x, y, color);
+                if (write_color) target.color.set(x, y, color);
             }
         }
     }
@@ -265,8 +280,14 @@ void rasterize(const vec4 clip[3], IShader& shader, RenderTarget& target, const 
 // 深度缓冲可视化
 // ─────────────────────────────────────────────────────────────────────────────
 TGAImage depth_to_image(const RenderTarget& target) {
+    TGAImage out;
+    depth_to_image(target, out);
+    return out;
+}
+
+void depth_to_image(const RenderTarget& target, TGAImage& out) {
     // 用 RGB 而非灰度存放，这样它能和普通渲染结果走完全相同的降采样与保存路径
-    TGAImage out(target.w, target.h, TGAImage::RGB);
+    out.reset_rgb(target.w, target.h);
 
     // 先统计有几何的像素的深度范围。直接按 [0,1] 映射的话，
     // 模型往往只占其中很窄的一段，出来的图几乎是纯色，看不出层次。
@@ -276,7 +297,7 @@ TGAImage depth_to_image(const RenderTarget& target) {
         dmin = std::min(dmin, d);
         dmax = std::max(dmax, d);
     }
-    if (dmin > dmax) return out; // 整张图都是背景
+    if (dmin > dmax) return; // 整张图都是背景
 
     const double range = std::max(1e-9, dmax - dmin);
     for (int y = 0; y < target.h; y++) {
@@ -289,7 +310,6 @@ TGAImage depth_to_image(const RenderTarget& target) {
             out.set(x, y, TGAColor{ g, g, g, 255, 3 });
         }
     }
-    return out;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -301,11 +321,18 @@ TGAImage depth_to_image(const RenderTarget& target) {
 // 它无差别地作用于几何边缘、贴图细节和高光，缺点只有一个：慢 factor² 倍。
 // ─────────────────────────────────────────────────────────────────────────────
 TGAImage downsample(const TGAImage& src, const int factor) {
-    if (factor <= 1) return src;
+    TGAImage out;
+    downsample(src, factor, out);
+    return out;
+}
+
+void downsample(const TGAImage& src, int factor, TGAImage& out) {
+    if (&src == &out) throw std::invalid_argument("Downsample needs a separate output");
+    if (factor <= 1) { out = src; return; }
 
     const int w = src.width() / factor;
     const int h = src.height() / factor;
-    TGAImage out(w, h, TGAImage::RGB);
+    out.reset_rgb(w, h);
 
     const int samples = factor * factor;
     for (int y = 0; y < h; y++) {
@@ -323,5 +350,4 @@ TGAImage downsample(const TGAImage& src, const int factor) {
                 255, 3 });
         }
     }
-    return out;
 }

@@ -12,6 +12,7 @@
 //   4. 主趟：以真实相机在 ssaa 倍分辨率下渲染
 //   5. 把主趟结果盒式降采样回目标分辨率（抗锯齿）
 // ─────────────────────────────────────────────────────────────────────────────
+#include <memory>
 #include <string>
 #include <vector>
 #include "model.h"
@@ -51,9 +52,50 @@ struct RenderOptions {
     TGAColor background = { 28, 22, 18, 255 }; // BGRA：一点暖调的深色背景
 };
 
+enum class ShadowStatus { Disabled, Rebuilt, Reused };
+
+// 分段计时只覆盖 CPU 渲染。窗口补行和 GDI 提交由显示层单独测量。
+struct RenderStats {
+    ShadowStatus shadow = ShadowStatus::Disabled;
+    int shadow_size = 0;
+    double shadow_ms = 0;
+    double main_ms = 0;
+    double post_ms = 0;
+    double total_ms() const { return shadow_ms + main_ms + post_ms; }
+};
+
+// 一个连续渲染会话持有一份工作区。相机和光源的目标各自保留峰值容量。
+// 场景版本只标识几何，不持有模型。即使在同一地址构造另一个 Scene 也不会误命中。
+class RenderContext {
+    friend class Scene;
+    struct GeometryVersion {};
+    struct ShadowCache {
+        std::shared_ptr<const GeometryVersion> geometry;
+        vec3 direction;
+        mat<4, 4> matrix;
+        RenderTarget target;
+    } shadow_;
+    RenderTarget main_;
+    TGAImage resolved_;   // SSAA 降采样后的最终帧
+    TGAImage depth_rgb_;  // 请求额外深度图时的临时图
+    RenderStats stats_;
+
+public:
+    RenderContext() = default;
+    RenderContext(const RenderContext&) = delete;
+    RenderContext& operator=(const RenderContext&) = delete;
+    const RenderStats& stats() const { return stats_; }
+};
+
 class Scene {
     std::vector<Model> models_;
-    TGAImage render_wireframe(const RenderOptions& opt) const;
+    using GeometryVersion = RenderContext::GeometryVersion;
+    std::shared_ptr<const GeometryVersion> geometry_ = std::make_shared<GeometryVersion>();
+    void geometry_changed() { geometry_ = std::make_shared<GeometryVersion>(); }
+
+    void render_wireframe(TGAImage& image) const;
+    void prepare_shadow(Lighting& light, int size, RenderContext& context) const;
+    TGAImage& render_frame(const RenderOptions& opt, RenderContext& context, TGAImage* depth_out) const;
 
 public:
     // 加载一个模型；返回是否成功。失败时不会把模型加进场景。
@@ -83,4 +125,8 @@ public:
     // 离线与窗口共用这个入口。线框只画边，实体走光栅化管线。
     // depth_out 非空时额外写入主趟深度可视化图。线框模式将 *depth_out 置为空图。
     TGAImage render(const RenderOptions& opt, TGAImage* depth_out = nullptr) const;
+
+    // 持续预览借用工作区的图像，有效期到下次渲染或工作区销毁。需要快照时显式复制。
+    const TGAImage& render(const RenderOptions& opt, RenderContext& context,
+                           TGAImage* depth_out = nullptr) const;
 };

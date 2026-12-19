@@ -1,10 +1,28 @@
 #include <iostream>
 #include <cstring>
+#include <stdexcept>
 #include "tgaimage.h"
 
 TGAImage::TGAImage(const int w, const int h, const int bpp, TGAColor c) : w(w), h(h), bpp(bpp), data(w* h* bpp, 0) {
     // 当前调用方基本都传默认黑色，所以这里先只分配并清零 data。
     // 参数 c 保留为接口扩展点：以后如果想构造时填充背景色，可以在这里统一实现。
+}
+
+void TGAImage::reset_rgb(int width, int height, TGAColor background) {
+    if (width <= 0 || height <= 0 ||
+        static_cast<std::size_t>(width) > data.max_size() / RGB / height)
+        throw std::invalid_argument("Invalid RGB frame dimensions");
+    const std::size_t row = static_cast<std::size_t>(width) * RGB;
+    data.resize(row * height);
+    w = width;
+    h = height;
+    bpp = RGB;
+
+    // 先造一行，再按行复制。避免逐像素调用 set 的边界检查，也支持非灰色背景。
+    for (std::size_t i = 0; i < row; i += RGB)
+        std::memcpy(data.data() + i, background.bgra, RGB);
+    for (int y = 1; y < height; ++y)
+        std::memcpy(data.data() + y * row, data.data(), row);
 }
 
 bool TGAImage::read_tga_file(const std::string filename) {
@@ -192,7 +210,7 @@ TGAColor TGAImage::get(const int x, const int y) const {
     if (!data.size() || x < 0 || y < 0 || x >= w || y >= h) return {};
     TGAColor ret = { 0, 0, 0, 0, bpp };
     // 每个像素占 bpp 个字节，整张图按行连续存储。
-    const std::uint8_t* p = data.data() + (x + y * w) * bpp;
+    const std::uint8_t* p = data.data() + (x + static_cast<std::size_t>(y) * w) * bpp;
     for (int i = bpp; i--; ret.bgra[i] = p[i]);
     return ret;
 }
@@ -200,7 +218,7 @@ TGAColor TGAImage::get(const int x, const int y) const {
 void TGAImage::set(int x, int y, const TGAColor& c) {
     if (!data.size() || x < 0 || y < 0 || x >= w || y >= h) return;
     // 只复制当前图像格式需要的 bpp 个字节；RGB 图不会写 alpha。
-    memcpy(data.data() + (x + y * w) * bpp, c.bgra, bpp);
+    memcpy(data.data() + (x + static_cast<std::size_t>(y) * w) * bpp, c.bgra, bpp);
 }
 
 void TGAImage::flip_horizontally() {

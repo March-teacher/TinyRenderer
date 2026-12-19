@@ -22,9 +22,11 @@ namespace {
     struct WindowState {
         OrbitCamera camera;
         RenderDebug debug;
+        RenderContext context;
         PreviewFrame frame;
         FrameRate rate;
-        double render_ms = 0;
+        double display_ms = 0;
+        bool show_profile = false;
         std::wstring notice;
         bool save_requested = false;
         bool title_dirty = false;
@@ -46,11 +48,21 @@ namespace {
             title << L"  N:" << (!state.debug.has_normal_map() ? L"无贴图" : settings.normal_map ? L"开" : L"关")
                   << L" S:" << (settings.shadow ? L"开" : L"关");
         }
+        const auto& stats = state.context.stats();
+        title << std::fixed << std::setprecision(1);
+        if (state.show_profile) {
+            title << L" | 阴影";
+            if (stats.shadow == ShadowStatus::Disabled) title << L"关闭";
+            else title << (stats.shadow == ShadowStatus::Reused ? L"命中 " : L"重建 ")
+                       << stats.shadow_size << L" " << stats.shadow_ms;
+            title << L"  主趟 " << stats.main_ms << L"  后处理 " << stats.post_ms
+                  << L"  显示 " << state.display_ms << L" ms";
+        }
         title << L" | " << state.frame.width() << L"×" << state.frame.height()
-              << std::fixed << std::setprecision(1) << L"  " << state.render_ms << L" ms  ";
+              << L"  " << stats.total_ms() << L" ms  ";
         if (state.rate.fps() > 0) title << state.rate.fps();
         else title << L"--";
-        title << L" FPS  " << state.debug.triangles() << L" tris | F1 帮助 | " << model_name;
+        title << L" FPS  " << state.debug.triangles() << L" tris | P 计时  F1 帮助 | " << model_name;
         SetWindowTextW(hwnd, title.str().c_str());
     }
 
@@ -210,6 +222,12 @@ namespace {
                 state->save_requested = true;
                 return 0;
             }
+            if (wp == 'P') {
+                // 切换统计面板只读上一帧数据，不能让观察行为触发一次额外渲染。
+                state->show_profile = !state->show_profile;
+                state->title_dirty = true;
+                return 0;
+            }
             if (state->debug.key(static_cast<unsigned>(wp))) {
                 state->dirty = true;
                 return 0;
@@ -267,15 +285,17 @@ namespace {
         settings.apply(opt);
         opt.eye = state.camera.eye();
         opt.center = state.camera.center();
-        // ms 只计 CPU 渲染。FPS 另取实际显示新帧的时间戳，包含输入和显示开销。
-        const auto start = Clock::now();
-        auto image = scene.render(opt);
-        state.render_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-        state.frame.set(std::move(image));
+        // 工作区里的图像原地更新。必须用引用接收，按值接收会复制整张图。
+        const auto& image = scene.render(opt, state.context);
+        const auto display_start = Clock::now();
+        state.frame.set(image);
         state.notice.clear();
         InvalidateRect(hwnd, nullptr, FALSE);
         UpdateWindow(hwnd); // 持续移动时及时显示本帧，避免 WM_PAINT 一直排在输入之后。
-        state.rate.presented(Clock::now());
+        // 显示计时包含行补齐和同步 GDI 提交，不含截图写盘、等待输入或显示器扫描。
+        const auto presented = Clock::now();
+        state.display_ms = std::chrono::duration<double, std::milli>(presented - display_start).count();
+        state.rate.presented(presented);
         if (!SetTimer(hwnd, idle_timer, stats_idle_ms, nullptr)) state.rate.reset();
         state.title_dirty = true;
     }

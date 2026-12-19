@@ -64,15 +64,8 @@ namespace {
     }
 }
 
-TGAImage Scene::render_wireframe(const RenderOptions& opt) const {
-    const int ss = std::clamp(opt.ssaa, 1, 4);
-    const int w = opt.width * ss, h = opt.height * ss;
-    setup_camera(opt, w, h);
-    TGAImage image(w, h, TGAImage::RGB);
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x)
-            image.set(x, y, opt.background);
-
+// 相机、清屏和降采样由 render_frame 统一处理，这里只向已有颜色图画边。
+void Scene::render_wireframe(TGAImage& image) const {
     const auto to_clip = [](vec3 world) {
         return ProjectionMatrix * (ModelView * embed<4>(world));
     };
@@ -86,6 +79,4 @@ TGAImage Scene::render_wireframe(const RenderOptions& opt) const {
         for (int i = 0; i < model.nlines(); ++i)
             draw_edge(to_clip(model.linevert(i, 0)), to_clip(model.linevert(i, 1)), image, yellow);
     }
-    if (ss == 1) return image;
-    return downsample(image, ss);
 }

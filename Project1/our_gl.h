@@ -86,6 +86,9 @@ struct RenderTarget {
 
     RenderTarget() = default;
     RenderTarget(int width, int height, TGAColor background = {});
+    // 主相机每帧清颜色和深度。光源只需要深度，不分配或写入颜色附件。
+    void reset(int width, int height, TGAColor background = {});
+    void reset_depth_only(int width, int height);
 
     // 深度缓冲是否被写过（用于判断像素是背景还是几何体）
     bool covered(int x, int y) const { return depth[static_cast<std::size_t>(x) + static_cast<std::size_t>(y) * w] < kFarDepth; }
@@ -99,7 +102,10 @@ void rasterize(const vec4 clip[3], IShader& shader, RenderTarget& target, bool b
 // 把深度缓冲可视化成灰度图：近处亮、远处暗，未覆盖的像素为黑。
 // 只在有几何的像素范围内做归一化，否则整张图会被 +∞ 压成全黑。
 TGAImage depth_to_image(const RenderTarget& target);
+void depth_to_image(const RenderTarget& target, TGAImage& out);
 
 // 把高分辨率图像做盒式降采样（超采样抗锯齿 SSAA 的第二步）。
 // factor 为 1 时直接返回原图。
 TGAImage downsample(const TGAImage& src, int factor);
+// 供连续渲染复用输出内存。源和目标必须是不同对象。
+void downsample(const TGAImage& src, int factor, TGAImage& out);

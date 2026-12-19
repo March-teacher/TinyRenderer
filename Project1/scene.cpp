@@ -1,4 +1,6 @@
 #include <cmath>
+#include <chrono>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <iostream>
@@ -11,6 +13,7 @@ bool Scene::add_model(const std::string& path, const bool force_checker) {
     // Scene 这里只做"是否接受进场景"这一层判断，避免半加载失败的模型污染后续流程。
     Model m(path, force_checker);
     if (!m.valid()) return false;
+    geometry_changed();
     models_.push_back(std::move(m));
     return true;
 }
@@ -58,6 +61,7 @@ void Scene::fit_to_unit_cube() {
     for (const int i : {0, 1, 2}) S[i][i] = 1.0 / half;
 
     const mat<4, 4> M = S * T;
+    geometry_changed();
     for (Model& m : models_) m.transform(M);
 }
 
@@ -71,6 +75,7 @@ void Scene::add_floor() {
 
     // 地板尺寸取场景水平跨度的 2.5 倍，既能接住阴影又不会大到抢镜
     const double span = std::max({ vmax.x - vmin.x, vmax.z - vmin.z, 1e-3 });
+    geometry_changed();
     models_.push_back(Model::make_floor(c, span * 1.25, 10));
 }
 
@@ -127,33 +132,16 @@ namespace {
 
 } // namespace
 
-TGAImage Scene::render(const RenderOptions& opt, TGAImage* depth_out) const {
-    if (opt.mode == ShaderMode::Wire) {
-        if (depth_out) *depth_out = {};
-        return render_wireframe(opt);
-    }
-
-    // 超采样：先按放大后的分辨率渲染，最后再缩回去
-    const int ss = std::clamp(opt.ssaa, 1, 4);
-    const int w  = opt.width  * ss;
-    const int h  = opt.height * ss;
-
-    Lighting light;
-    // 把命令行/默认配置里的渲染选项翻译成 shader 需要的光照状态。
-    // 这一步集中做，后面每个 shader 都读同一个 Lighting，避免参数到处传。
-    light.light_dir         = normalized(opt.light_dir);
-    light.ambient           = opt.ambient;
-    light.eye               = opt.eye;
-    light.use_normal_map    = opt.normal_map;
-    light.use_spec          = opt.spec;
-    light.shininess_override = opt.shininess;
-
-    // ── 第一趟：阴影贴图 ──────────────────────────────────────────────────
-    // 用 unique_ptr 是因为 shadow_map 指针要在主趟期间保持有效，
-    // 而它只在开启阴影时才存在。
-    std::unique_ptr<RenderTarget> shadow_target;
-    // 只有 PhongShader 查询阴影图。保留用户开关，调试视图直接跳过光源趟。
-    if (opt.shadow && opt.mode == ShaderMode::Phong) {
+void Scene::prepare_shadow(Lighting& light, int size, RenderContext& context) const {
+    auto& cache = context.shadow_;
+    const vec3& d = light.light_dir;
+    // 阴影相机只由几何包围盒、单位光向量和阴影图边长决定。
+    // 主相机、材质、法线贴图和窗口宽高比变化时，仍可复用同一张光源深度图。
+    const bool hit = cache.geometry && cache.geometry == geometry_ && cache.target.w == size &&
+                     cache.direction.x == d.x && cache.direction.y == d.y && cache.direction.z == d.z;
+    if (!hit) {
+        // 先作废，全部画完再发布。分配或绘制中途失败时，不能把半张图当成有效缓存。
+        cache.geometry.reset();
         // 阴影贴图本质上是一张"从光源看过去的深度图"。
         // 主渲染时，只要某个像素比这张图里记录的最近深度更远，就说明它被遮住了。
         vec3 vmin, vmax;
@@ -170,55 +158,104 @@ TGAImage Scene::render(const RenderOptions& opt, TGAImage* depth_out) const {
         // 光从正上方打下来时（light_dir ≈ (0,1,0)）就会撞上这种情况。
         const vec3 up = (std::abs(light.light_dir.y) > 0.99) ? vec3{ 0, 0, 1 } : vec3{ 0, 1, 0 };
 
-        // 阴影图分辨率：至少 1024，且不低于主趟分辨率。
-        // 分辨率太低时，一个阴影纹素覆盖太多屏幕像素，阴影边缘会呈现锯齿状台阶。
-        const int sm_size = std::max(1024, std::max(w, h));
-
-        shadow_target = std::make_unique<RenderTarget>(sm_size, sm_size);
-
+        cache.target.reset_depth_only(size, size);
         lookat(light_eye, center, up);
         // 平行光要用正交投影：光线本身互相平行，没有汇聚中心。
         // 用透视投影的话，阴影会随距离发散，看起来像点光源打出来的。
         orthographic(radius * 1.05, 1.0, std::max(1e-3, distance - radius * 1.5),
                                           distance + radius * 1.5);
-        viewport(0, 0, sm_size, sm_size);
+        viewport(0, 0, size, size);
 
         // 记下"世界空间 → 阴影图屏幕空间"的完整变换链，片元着色时要用它做查询
-        light.shadow_matrix = ViewportMatrix * ProjectionMatrix * ModelView;
+        cache.matrix = ViewportMatrix * ProjectionMatrix * ModelView;
 
         for (const Model& m : models_) {
             DepthShader depth_shader(m);
             // 阴影趟必须关闭背面剔除：物体的背面同样会挡光，
             // 剔掉它们会让薄壁物体（比如地板下方）漏光。
-            draw_model(m, depth_shader, *shadow_target, false);
+            draw_model(m, depth_shader, cache.target, false);
         }
-        light.shadow_map = shadow_target.get();
+        cache.direction = d;
+        cache.geometry = geometry_;
     }
 
-    // ── 第二趟：主渲染 ────────────────────────────────────────────────────
+    // 命中时同样要恢复光源矩阵。此时全局矩阵可能仍属于上一帧的主相机。
+    light.shadow_matrix = cache.matrix;
+    light.shadow_map = &cache.target;
+    context.stats_.shadow = hit ? ShadowStatus::Reused : ShadowStatus::Rebuilt;
+    context.stats_.shadow_size = size;
+}
+
+TGAImage Scene::render(const RenderOptions& opt, TGAImage* depth_out) const {
+    // 单次离线渲染移出结果，调用方独立持有图像，工作区随函数返回而释放。
+    RenderContext context;
+    return std::move(render_frame(opt, context, depth_out));
+}
+
+const TGAImage& Scene::render(const RenderOptions& opt, RenderContext& context, TGAImage* depth_out) const {
+    return render_frame(opt, context, depth_out);
+}
+
+TGAImage& Scene::render_frame(const RenderOptions& opt, RenderContext& context, TGAImage* depth_out) const {
+    using Clock = std::chrono::steady_clock;
+    using Milliseconds = std::chrono::duration<double, std::milli>;
+    const auto start = Clock::now();
+    auto& stats = context.stats_;
+    stats = {};
+    const int ss = std::clamp(opt.ssaa, 1, 4);
+    const int limit = std::numeric_limits<int>::max() / ss;
+    if (opt.width <= 0 || opt.height <= 0 || opt.width > limit || opt.height > limit)
+        throw std::invalid_argument("Invalid render dimensions");
+    const int w = opt.width * ss, h = opt.height * ss;
+    const bool wire = opt.mode == ShaderMode::Wire;
+    const bool depth_view = opt.mode == ShaderMode::Depth;
+
+    Lighting light;
+    if (!wire) {
+        light.light_dir = normalized(opt.light_dir);
+        light.ambient = opt.ambient;
+        light.eye = opt.eye;
+        light.use_normal_map = opt.normal_map;
+        light.use_spec = opt.spec;
+        light.shininess_override = opt.shininess;
+    }
+    // 没有阴影趟时把参数准备计入主趟。切走 Phong 期间不清空已有阴影图。
+    auto main_start = start;
+    if (opt.shadow && opt.mode == ShaderMode::Phong) {
+        prepare_shadow(light, std::max({1024, w, h}), context);
+        main_start = Clock::now();
+        stats.shadow_ms = Milliseconds(main_start - start).count();
+    }
+
     setup_camera(opt, w, h);
-
-    RenderTarget target(w, h, opt.background);
-    for (const Model& m : models_) {
-        // 主趟按用户选择创建不同 shader；但提交三角形的路径完全相同。
-        // 这正是把 IShader 抽象出来的意义：管线不关心具体光照公式。
-        std::unique_ptr<IShader> shader = make_shader(opt.mode, m, light);
-        draw_model(m, *shader, target, opt.cull);
-    }
-
-    // 深度视图与 --dump-depth 共享一次可视化，避免重复扫描整个深度缓冲。
-    if (depth_out || opt.mode == ShaderMode::Depth) {
-        TGAImage depth = depth_to_image(target);
-        if (ss > 1) depth = downsample(depth, ss);
-        if (opt.mode == ShaderMode::Depth) {
-            if (depth_out) *depth_out = depth;
-            return depth;
+    auto& target = context.main_;
+    if (wire) {
+        target.color.reset_rgb(w, h, opt.background);
+        render_wireframe(target.color);
+        if (depth_out) *depth_out = {};
+    } else {
+        target.reset(w, h, opt.background);
+        for (const Model& m : models_) {
+            auto shader = make_shader(opt.mode, m, light);
+            draw_model(m, *shader, target, opt.cull);
         }
-        *depth_out = std::move(depth);
     }
 
-    // ── 第三趟（纯图像处理）：降采样 ──────────────────────────────────────
-    // 预览使用 1 倍采样，直接移交颜色缓冲，避免从 downsample 的 const 引用复制整帧。
-    if (ss == 1) return std::move(target.color);
-    return downsample(target.color, ss);
+    const auto post_start = Clock::now();
+    stats.main_ms = Milliseconds(post_start - main_start).count();
+    // 深度视图可直接覆盖主趟的白色占位图。普通颜色视图另存深度时才需要临时图。
+    if (depth_view) {
+        depth_to_image(target, target.color);
+    } else if (depth_out && !wire) {
+        if (ss == 1) depth_to_image(target, *depth_out);
+        else {
+            depth_to_image(target, context.depth_rgb_);
+            downsample(context.depth_rgb_, ss, *depth_out);
+        }
+    }
+    if (ss > 1) downsample(target.color, ss, context.resolved_);
+    TGAImage& result = ss == 1 ? target.color : context.resolved_;
+    if (depth_view && depth_out) *depth_out = result;
+    stats.post_ms = Milliseconds(Clock::now() - post_start).count();
+    return result;
 }

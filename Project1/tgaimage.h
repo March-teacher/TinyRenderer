@@ -52,6 +52,9 @@ struct TGAImage {
     // 创建一张 w*h 的空图，可选用颜色 c 初始化。
     TGAImage(const int w, const int h, const int bpp, TGAColor c = {});
 
+    // 渲染帧固定使用 BGR24。调整有效长度时保留容量，再用本帧背景覆盖旧像素。
+    void reset_rgb(int width, int height, TGAColor background = {});
+
     // 读写 TGA 文件。write_tga_file 默认做垂直翻转，是为了让输出文件在常见看图软件中
     // 与渲染器内部坐标显示一致；rle=true 时会使用 TGA 的简单游程压缩。
     bool  read_tga_file(const std::string filename);

@@ -90,7 +90,16 @@ if(BUILD_TESTING)
     target_link_libraries(render_debug_test PRIVATE tinyrenderer_lib)
     add_test(NAME viewer.render_debug COMMAND render_debug_test
              WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_executable(render_context_test tests/render_context_test.cpp)
+    target_link_libraries(render_context_test PRIVATE tinyrenderer_lib)
+    add_test(NAME renderer.context COMMAND render_context_test
+             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
+
+# 单独构建性能对照程序。计时受运行环境影响，不把耗时阈值作为 CTest 通过条件。
+add_executable(render_benchmark EXCLUDE_FROM_ALL benchmarks/render_benchmark.cpp)
+target_link_libraries(render_benchmark PRIVATE tinyrenderer_lib)
 
 # Win32 只负责窗口、输入与像素显示，离线渲染器和核心库不依赖 GDI。
 if(WIN32)
