@@ -5,7 +5,9 @@ ssloy/tinyrenderer 的学习思路，从画线和三角形填充开始，逐步�
 深度测试、纹理采样和基础光照，最后将渲染结果保存为 PNG 或 TGA 图片。
 
 渲染过程由 CPU 完成，不调用 OpenGL、DirectX 或 Vulkan，也不需要额外安装第三方库。
-目前项目通过命令行运行，主要用于学习和演示基础渲染流程。
+`master` 提供命令行离线渲染。需要窗口预览和键鼠控制，请打开 [`feature/viewer-controls`](https://github.com/March-teacher/TinyRenderer/tree/feature/viewer-controls#窗口预览)。
+
+[仓库迭代记录](#仓库迭代记录) · [交互演示](https://github.com/March-teacher/TinyRenderer/blob/feature/viewer-controls/docs/demo.md#窗口演示) · [预览器截图](https://github.com/March-teacher/TinyRenderer/blob/feature/viewer-controls/docs/viewer.png)
 
 ![渲染效果](docs/hero_diablo.png)
 
@@ -17,6 +19,10 @@ ssloy/tinyrenderer 的学习思路，从画线和三角形填充开始，逐步�
 ## 目录
 
 - [项目展示与实现范围](#项目展示与实现范围)
+- [仓库迭代记录](#仓库迭代记录)
+  - [预览器与交互](#预览器与交互)
+  - [离线渲染与工程化](#离线渲染与工程化)
+  - [后续本地迭代](#后续本地迭代)
 - [功能特性](#功能特性)
 - [效果展示](#效果展示)
 - [快速开始](#快速开始)
@@ -55,16 +61,52 @@ ssloy/tinyrenderer 的学习思路，从画线和三角形填充开始，逐步�
 上图由当前程序以 `800×800`、`--ssaa 2` 和 `--mmd` 参数生成。
 模型与贴图为第三方素材，来源状态见下方素材说明；角色模型制作不计入项目代码工作。
 
-### 可追溯的迭代
+## 仓库迭代记录
 
-| 提交 | 内容 |
-|---|---|
-| [66e6ad9](https://github.com/March-teacher/TinyRenderer/commit/66e6ad9) | 从线框演示扩展到带材质、光照和阴影的光栅化流程 |
-| [71b0ed9](https://github.com/March-teacher/TinyRenderer/commit/71b0ed9) | 增加 CMake 构建，拆分核心库和程序入口 |
-| [52a46fd](https://github.com/March-teacher/TinyRenderer/commit/52a46fd) | 修正纹理方向与光照颜色处理，加入 MMD 预设 |
-| [a163cc3](https://github.com/March-teacher/TinyRenderer/commit/a163cc3) | 加入洛天依演示素材并配置默认运行参数 |
+[离线渲染](https://github.com/March-teacher/TinyRenderer/tree/master)可直接导出图片。[交互预览](https://github.com/March-teacher/TinyRenderer/tree/feature/viewer-controls#窗口预览)在 Windows 下运行，包含前四阶段和键鼠优化。日期采用提交所在的时区（UTC+8）。点击分支名可查看该开发线，点击短哈希可查看当时的变更。
 
-本次展示整理与验证记录见 [2026-09-16 更新说明](docs/update-2026-09-16.md)。
+### 预览器与交互
+
+| 日期 | 迭代 | 分支 | 主要变化 | 提交 |
+|---|---|---|---|---|
+| 2026-12-14 | 第一阶段 · 窗口预览 | [`feature/realtime-viewer`](https://github.com/March-teacher/TinyRenderer/tree/feature/realtime-viewer) | Win32 / GDI 直接显示 CPU 帧缓冲，支持窗口缩放，加入像素布局测试。 | [2c3e7b2](https://github.com/March-teacher/TinyRenderer/commit/2c3e7b2dc2ade3fee6d5cf336d08a9b7833c3e05) |
+| 2026-12-16 | 第二阶段 · 轨道相机 | [`feature/orbit-camera`](https://github.com/March-teacher/TinyRenderer/tree/feature/orbit-camera) | 加入鼠标环绕、平移、滚轮缩放、相机复位和交互降分辨率。 | [3a43f64](https://github.com/March-teacher/TinyRenderer/commit/3a43f649085d8bf81a1ef4457a8944967036be94) |
+| 2026-12-18 | 第三阶段 · 渲染调试 | [`feature/render-debug`](https://github.com/March-teacher/TinyRenderer/tree/feature/render-debug) | 切换七种视图，查看 FPS 与三角形数，切换法线贴图和阴影，用 `F12` 保存原始帧。 | [cc217c0](https://github.com/March-teacher/TinyRenderer/commit/cc217c023110f39ffdf1772f040a1d3da323499b) |
+| 2026-12-19 | 第四阶段 · 渲染性能 | [`feature/render-performance`](https://github.com/March-teacher/TinyRenderer/tree/feature/render-performance) | 复用颜色和深度缓冲，缓存光源深度图，加入 `P` 分项计时、缓存测试与对照基准。 | [05dba9e](https://github.com/March-teacher/TinyRenderer/commit/05dba9e59ec37efae1d04c8f02ba898cc5554702) |
+| 2026-12-20 | 键鼠交互 | [`feature/viewer-controls`](https://github.com/March-teacher/TinyRenderer/tree/feature/viewer-controls) | 支持连续移动、自动环绕与手动接管，加入可点击操作栏、全屏、帮助和纯画面模式。 | [9309548](https://github.com/March-teacher/TinyRenderer/commit/93095482d0bf5f7b779a9c4ead340033b0ee9156) |
+
+**键位迁移**　从第四阶段切换到键鼠版后，`S` 改为拉远相机，阴影开关改用 `L`。`D` 改为向右平移，深度视图改用 `5`。按 `F1` 查看全部键位。
+
+[键鼠操作演示](https://github.com/March-teacher/TinyRenderer/blob/feature/viewer-controls/docs/demo.md#窗口演示) · [第四阶段至键鼠版的完整差异](https://github.com/March-teacher/TinyRenderer/compare/05dba9e59ec37efae1d04c8f02ba898cc5554702...feature/viewer-controls)
+
+### 离线渲染与工程化
+
+初始工程之后有两条并行开发线。`prepare` 上的完整渲染器继续演进为 CMake 版本。另一条线按数学、资源、光栅化、着色和文档逐步拆分。两条线在 9 月 18 日合入 `master`。
+
+| 日期 | 迭代 | 分支 | 主要变化 | 提交 |
+|---|---|---|---|---|
+| 2026-08-20 | 仓库初始化 | 初始提交 | 配置 Git 文本属性和 Visual Studio 构建产物的忽略规则。 | [99287be](https://github.com/March-teacher/TinyRenderer/commit/99287be3fa0174899cab9010f2eb0f8a65492b66) |
+| 2026-08-20 | 工程骨架 | 初始提交 | 加入 `TinyRenderer.slnx`、C++ 工程和程序入口文件。 | [7218554](https://github.com/March-teacher/TinyRenderer/commit/72185543e9de3317a52b8be20341e0c3767c8162) |
+| 2026-08-21 | 离线渲染器 | [`prepare`](https://github.com/March-teacher/TinyRenderer/tree/prepare) | 从线框扩展到 OBJ / MTL、深度测试、透视校正、Phong、阴影与 SSAA，支持 PNG 和 TGA 输出。 | [af768ec](https://github.com/March-teacher/TinyRenderer/commit/af768ec9111fd15602b400af85ba5e6b501dc835) |
+| 2026-09-05 | 数学与图像 | [`core-math-image`](https://github.com/March-teacher/TinyRenderer/tree/core-math-image) | 拆出向量、矩阵、TGA 读写和 PNG 编码。 | [095daa4](https://github.com/March-teacher/TinyRenderer/commit/095daa40bdd4118b4a2db8c0c7ee04e1d17f6646) |
+| 2026-09-05 | 模型与材质 | [`resource-loading`](https://github.com/March-teacher/TinyRenderer/tree/resource-loading) | 整理 OBJ / MTL 加载、纹理采样和演示模型。 | [5932832](https://github.com/March-teacher/TinyRenderer/commit/5932832c1f988404f81aeb79e5356114920117ef) |
+| 2026-09-05 | 光栅化管线 | [`rasterization-pipeline`](https://github.com/March-teacher/TinyRenderer/tree/rasterization-pipeline) | 拆出坐标变换、近平面裁剪、重心插值和深度测试。 | [f50d6d1](https://github.com/March-teacher/TinyRenderer/commit/f50d6d15ef479f52df9341408c152621a816194e) |
+| 2026-09-05 | 着色与场景 | [`shading-scene`](https://github.com/March-teacher/TinyRenderer/tree/shading-scene) | 串联着色器、场景、命令行入口和 `build.bat`。 | [1ba9588](https://github.com/March-teacher/TinyRenderer/commit/1ba9588ee7f776fa02e3580cf65de84873b59b9d) |
+| 2026-09-05 | 效果展示 | [`docs-showcase`](https://github.com/March-teacher/TinyRenderer/tree/docs-showcase) | 加入 README 和线框、着色、法线、UV、深度对照图。 | [7612e9f](https://github.com/March-teacher/TinyRenderer/commit/7612e9f318bd50c9761ced5b6e3575346fef8acf) |
+| 2026-09-06 | CMake 构建 | [`build/cmake-support`](https://github.com/March-teacher/TinyRenderer/tree/build/cmake-support) | 分离渲染核心库和命令行程序，保留原有 VS 构建入口。 | [d0c05cd](https://github.com/March-teacher/TinyRenderer/commit/d0c05cda1850fd8dee8e9b1bba5745f6fb5d7f50) |
+| 2026-09-06 | 贴图与光照 | [`build/cmake-support`](https://github.com/March-teacher/TinyRenderer/tree/build/cmake-support) | 修正纹理 V 方向，在线性空间计算光照，增加 [`--mmd` 预设](docs/update-2026-09-06.md)。 | [19b154d](https://github.com/March-teacher/TinyRenderer/commit/19b154d4637bbd05db368c7c7e89f372f4f6f48a) |
+| 2026-09-06 | 默认场景 | [`build/cmake-support`](https://github.com/March-teacher/TinyRenderer/tree/build/cmake-support) | 加入洛天依素材，统一无参数运行和 VS 调试的默认模型。 | [56ae1f5](https://github.com/March-teacher/TinyRenderer/commit/56ae1f57b2cc2037f9b177efeb4b847dcf4bf583) |
+| 2026-09-16 | 演示与文档 | [`build/cmake-support`](https://github.com/March-teacher/TinyRenderer/tree/build/cmake-support) | 补充中文注释、类图、技术复盘和[演示步骤](docs/update-2026-09-16.md)。 | [c39544d](https://github.com/March-teacher/TinyRenderer/commit/c39544de3155646896a560e053c9f843a1b180ea) |
+| 2026-09-18 | 主分支整合 | [`master`](https://github.com/March-teacher/TinyRenderer/tree/master) | 合并模块拆分与 CMake 开发线，形成预览器各阶段共用的离线版本。 | [9eda7df](https://github.com/March-teacher/TinyRenderer/commit/9eda7dff031cc5c6ff48f3908a26854cdc46fb2e) |
+
+### 后续本地迭代
+
+截至 2026-12-20，以下两项已在本地验证，尚未推送到上述分支。
+
+| 迭代 | 改动 | 验证方式 |
+|---|---|---|
+| 第五阶段 · 法线贴图 | 按三角形复用切线空间计算，处理镜像 UV 和退化 UV。 | 沿固定相机轨迹比较 7 组共 217 帧，定位变化像素。 |
+| 架构重构 | 为相机与光源分别传递 `PassMatrices`，拆分 `Scene`、`Renderer` 和 `AssetLoader`，共享只读贴图。 | 以串行结果为参考，验证两个独立工作区共 256 帧的颜色与深度。 |
 
 ## 功能特性
 
@@ -508,7 +550,7 @@ model       管理网格、材质与纹理资源
 | PNG 只用 deflate 的 stored 块 | 输出文件比真正压缩的 PNG 大数倍 | 实现 LZ77 + 霍夫曼编码；或用 `-o x.tga`（自带 RLE，文件小得多） |
 | 无 SSAO / 全局光照 | 凹陷处缺少接触阴影，画面偏"平" | 屏幕空间环境光遮蔽，或路径追踪 |
 
-此外，目前没有实时预览窗口、骨骼动画和完整的 MMD 材质支持，MTL 也只读取部分常用字段。
+`master` 保留离线入口，实时预览见[预览器与交互](#预览器与交互)。目前没有骨骼动画和完整的 MMD 材质支持，MTL 也只读取部分常用字段。
 
 后续我希望先完善参数检查、素材加载报错和基础测试，再逐步尝试透明贴图裁切、mipmap 等功能。
 现阶段更重要的目标，是能解释清楚已有实现，定位渲染问题，并验证修改是否有效。
