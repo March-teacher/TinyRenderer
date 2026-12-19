@@ -5,7 +5,7 @@ ssloy/tinyrenderer 的学习思路，从画线和三角形填充开始，逐步�
 深度测试、纹理采样和基础光照，最后将渲染结果保存为 PNG 或 TGA 图片。
 
 渲染过程由 CPU 完成，不调用 OpenGL、DirectX 或 Vulkan，也不需要额外安装第三方库。
-除命令行导出图片外，Windows 下也可用 [viewer](#窗口预览) 直接查看内存中的渲染结果。
+Windows 下可用 [viewer](#窗口预览) 直接查看内存中的渲染结果。按 `Space` 自动环绕，用方向键接管相机，按 `F1` 查看键位。
 
 ![渲染效果](docs/hero_diablo.png)
 
@@ -17,9 +17,14 @@ ssloy/tinyrenderer 的学习思路，从画线和三角形填充开始，逐步�
 ## 目录
 
 - [项目展示与实现范围](#项目展示与实现范围)
+- [仓库迭代记录](#仓库迭代记录)
+  - [预览器与交互](#预览器与交互)
+  - [离线渲染与工程化](#离线渲染与工程化)
+  - [后续本地迭代](#后续本地迭代)
 - [功能特性](#功能特性)
 - [效果展示](#效果展示)
 - [快速开始](#快速开始)
+  - [窗口预览](#窗口预览)
 - [命令行参数](#命令行参数)
 - [渲染管线原理](#渲染管线原理)
 - [代码结构](#代码结构)
@@ -46,6 +51,7 @@ ssloy/tinyrenderer 的学习思路，从画线和三角形填充开始，逐步�
 | 构建和使用说明整理 | `CMakeLists.txt`、`build.bat`、`docs/` | 从源码构建并复现示例图片 |
 | CPU 帧缓冲预览 | `viewer/`、`tests/viewer_frame_test.cpp` | 调整窗口尺寸，检查画面比例和像素行对齐 |
 | 轨道相机 | `viewer/OrbitCamera.*`、`viewer/PreviewWindow.cpp` | 环绕观察、平移和缩放，再复位并与首帧逐像素比较 |
+| 键鼠交互 | `viewer/CameraInput.h`、`viewer/PreviewOverlay.cpp` | 手动接管自动环绕，点击切换视图，隐藏操作栏后全屏展示 |
 | 渲染调试 | `viewer/RenderDebug.h`、`Project1/wireframe.cpp` | 固定机位切换着色、深度、法线与 UV，保存当前帧与离线输出对照 |
 | 交互渲染性能 | `Project1/scene.cpp`、`benchmarks/render_benchmark.cpp` | 观察阴影图复用，比较同一相机路径下的渲染耗时与像素 |
 
@@ -59,16 +65,52 @@ ssloy/tinyrenderer 的学习思路，从画线和三角形填充开始，逐步�
 上图由当前程序以 `800×800`、`--ssaa 2` 和 `--mmd` 参数生成。
 模型与贴图为第三方素材，来源状态见下方素材说明；角色模型制作不计入项目代码工作。
 
-### 可追溯的迭代
+## 仓库迭代记录
 
-| 提交 | 内容 |
-|---|---|
-| [66e6ad9](https://github.com/March-teacher/TinyRenderer/commit/66e6ad9) | 从线框演示扩展到带材质、光照和阴影的光栅化流程 |
-| [71b0ed9](https://github.com/March-teacher/TinyRenderer/commit/71b0ed9) | 增加 CMake 构建，拆分核心库和程序入口 |
-| [52a46fd](https://github.com/March-teacher/TinyRenderer/commit/52a46fd) | 修正纹理方向与光照颜色处理，加入 MMD 预设 |
-| [a163cc3](https://github.com/March-teacher/TinyRenderer/commit/a163cc3) | 加入洛天依演示素材并配置默认运行参数 |
+[离线渲染](https://github.com/March-teacher/TinyRenderer/tree/master)可直接导出图片。[交互预览](https://github.com/March-teacher/TinyRenderer/tree/feature/viewer-controls#窗口预览)在 Windows 下运行，包含前四阶段和键鼠优化。日期采用提交所在的时区（UTC+8）。点击分支名可查看该开发线，点击短哈希可查看当时的变更。
 
-本次展示整理与验证记录见 [2026-09-16 更新说明](docs/update-2026-09-16.md)。
+### 预览器与交互
+
+| 日期 | 迭代 | 分支 | 主要变化 | 提交 |
+|---|---|---|---|---|
+| 2026-12-14 | 第一阶段 · 窗口预览 | [`feature/realtime-viewer`](https://github.com/March-teacher/TinyRenderer/tree/feature/realtime-viewer) | Win32 / GDI 直接显示 CPU 帧缓冲，支持窗口缩放，加入像素布局测试。 | [2c3e7b2](https://github.com/March-teacher/TinyRenderer/commit/2c3e7b2dc2ade3fee6d5cf336d08a9b7833c3e05) |
+| 2026-12-16 | 第二阶段 · 轨道相机 | [`feature/orbit-camera`](https://github.com/March-teacher/TinyRenderer/tree/feature/orbit-camera) | 加入鼠标环绕、平移、滚轮缩放、相机复位和交互降分辨率。 | [3a43f64](https://github.com/March-teacher/TinyRenderer/commit/3a43f649085d8bf81a1ef4457a8944967036be94) |
+| 2026-12-18 | 第三阶段 · 渲染调试 | [`feature/render-debug`](https://github.com/March-teacher/TinyRenderer/tree/feature/render-debug) | 切换七种视图，查看 FPS 与三角形数，切换法线贴图和阴影，用 `F12` 保存原始帧。 | [cc217c0](https://github.com/March-teacher/TinyRenderer/commit/cc217c023110f39ffdf1772f040a1d3da323499b) |
+| 2026-12-19 | 第四阶段 · 渲染性能 | [`feature/render-performance`](https://github.com/March-teacher/TinyRenderer/tree/feature/render-performance) | 复用颜色和深度缓冲，缓存光源深度图，加入 `P` 分项计时、缓存测试与对照基准。 | [05dba9e](https://github.com/March-teacher/TinyRenderer/commit/05dba9e59ec37efae1d04c8f02ba898cc5554702) |
+| 2026-12-20 | 键鼠交互 | [`feature/viewer-controls`](https://github.com/March-teacher/TinyRenderer/tree/feature/viewer-controls) | 支持连续移动、自动环绕与手动接管，加入可点击操作栏、全屏、帮助和纯画面模式。 | [查看提交](https://github.com/March-teacher/TinyRenderer/commits/feature/viewer-controls/) |
+
+**键位迁移**　从第四阶段切换到键鼠版后，`S` 改为拉远相机，阴影开关改用 `L`。`D` 改为向右平移，深度视图改用 `5`。按 `F1` 查看全部键位。
+
+[键鼠操作演示](https://github.com/March-teacher/TinyRenderer/blob/feature/viewer-controls/docs/demo.md#窗口演示) · [第四阶段至键鼠版的完整差异](https://github.com/March-teacher/TinyRenderer/compare/05dba9e59ec37efae1d04c8f02ba898cc5554702...feature/viewer-controls)
+
+### 离线渲染与工程化
+
+初始工程之后有两条并行开发线。`prepare` 上的完整渲染器继续演进为 CMake 版本。另一条线按数学、资源、光栅化、着色和文档逐步拆分。两条线在 9 月 18 日合入 `master`。
+
+| 日期 | 迭代 | 分支 | 主要变化 | 提交 |
+|---|---|---|---|---|
+| 2026-08-20 | 仓库初始化 | 初始提交 | 配置 Git 文本属性和 Visual Studio 构建产物的忽略规则。 | [99287be](https://github.com/March-teacher/TinyRenderer/commit/99287be3fa0174899cab9010f2eb0f8a65492b66) |
+| 2026-08-20 | 工程骨架 | 初始提交 | 加入 `TinyRenderer.slnx`、C++ 工程和程序入口文件。 | [7218554](https://github.com/March-teacher/TinyRenderer/commit/72185543e9de3317a52b8be20341e0c3767c8162) |
+| 2026-08-21 | 离线渲染器 | [`prepare`](https://github.com/March-teacher/TinyRenderer/tree/prepare) | 从线框扩展到 OBJ / MTL、深度测试、透视校正、Phong、阴影与 SSAA，支持 PNG 和 TGA 输出。 | [af768ec](https://github.com/March-teacher/TinyRenderer/commit/af768ec9111fd15602b400af85ba5e6b501dc835) |
+| 2026-09-05 | 数学与图像 | [`core-math-image`](https://github.com/March-teacher/TinyRenderer/tree/core-math-image) | 拆出向量、矩阵、TGA 读写和 PNG 编码。 | [095daa4](https://github.com/March-teacher/TinyRenderer/commit/095daa40bdd4118b4a2db8c0c7ee04e1d17f6646) |
+| 2026-09-05 | 模型与材质 | [`resource-loading`](https://github.com/March-teacher/TinyRenderer/tree/resource-loading) | 整理 OBJ / MTL 加载、纹理采样和演示模型。 | [5932832](https://github.com/March-teacher/TinyRenderer/commit/5932832c1f988404f81aeb79e5356114920117ef) |
+| 2026-09-05 | 光栅化管线 | [`rasterization-pipeline`](https://github.com/March-teacher/TinyRenderer/tree/rasterization-pipeline) | 拆出坐标变换、近平面裁剪、重心插值和深度测试。 | [f50d6d1](https://github.com/March-teacher/TinyRenderer/commit/f50d6d15ef479f52df9341408c152621a816194e) |
+| 2026-09-05 | 着色与场景 | [`shading-scene`](https://github.com/March-teacher/TinyRenderer/tree/shading-scene) | 串联着色器、场景、命令行入口和 `build.bat`。 | [1ba9588](https://github.com/March-teacher/TinyRenderer/commit/1ba9588ee7f776fa02e3580cf65de84873b59b9d) |
+| 2026-09-05 | 效果展示 | [`docs-showcase`](https://github.com/March-teacher/TinyRenderer/tree/docs-showcase) | 加入 README 和线框、着色、法线、UV、深度对照图。 | [7612e9f](https://github.com/March-teacher/TinyRenderer/commit/7612e9f318bd50c9761ced5b6e3575346fef8acf) |
+| 2026-09-06 | CMake 构建 | [`build/cmake-support`](https://github.com/March-teacher/TinyRenderer/tree/build/cmake-support) | 分离渲染核心库和命令行程序，保留原有 VS 构建入口。 | [d0c05cd](https://github.com/March-teacher/TinyRenderer/commit/d0c05cda1850fd8dee8e9b1bba5745f6fb5d7f50) |
+| 2026-09-06 | 贴图与光照 | [`build/cmake-support`](https://github.com/March-teacher/TinyRenderer/tree/build/cmake-support) | 修正纹理 V 方向，在线性空间计算光照，增加 [`--mmd` 预设](docs/update-2026-09-06.md)。 | [19b154d](https://github.com/March-teacher/TinyRenderer/commit/19b154d4637bbd05db368c7c7e89f372f4f6f48a) |
+| 2026-09-06 | 默认场景 | [`build/cmake-support`](https://github.com/March-teacher/TinyRenderer/tree/build/cmake-support) | 加入洛天依素材，统一无参数运行和 VS 调试的默认模型。 | [56ae1f5](https://github.com/March-teacher/TinyRenderer/commit/56ae1f57b2cc2037f9b177efeb4b847dcf4bf583) |
+| 2026-09-16 | 演示与文档 | [`build/cmake-support`](https://github.com/March-teacher/TinyRenderer/tree/build/cmake-support) | 补充中文注释、类图、技术复盘和[演示步骤](docs/update-2026-09-16.md)。 | [c39544d](https://github.com/March-teacher/TinyRenderer/commit/c39544de3155646896a560e053c9f843a1b180ea) |
+| 2026-09-18 | 主分支整合 | [`master`](https://github.com/March-teacher/TinyRenderer/tree/master) | 合并模块拆分与 CMake 开发线，形成预览器各阶段共用的离线版本。 | [9eda7df](https://github.com/March-teacher/TinyRenderer/commit/9eda7dff031cc5c6ff48f3908a26854cdc46fb2e) |
+
+### 后续本地迭代
+
+截至 2026-12-20，以下两项已在本地验证，尚未推送到上述分支。
+
+| 迭代 | 改动 | 验证方式 |
+|---|---|---|
+| 第五阶段 · 法线贴图 | 按三角形复用切线空间计算，处理镜像 UV 和退化 UV。 | 沿固定相机轨迹比较 7 组共 217 帧，定位变化像素。 |
+| 架构重构 | 为相机与光源分别传递 `PassMatrices`，拆分 `Scene`、`Renderer` 和 `AssetLoader`，共享只读贴图。 | 以串行结果为参考，验证两个独立工作区共 256 帧的颜色与深度。 |
 
 ## 功能特性
 
@@ -203,36 +245,46 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 
 无参数时加载洛天依并应用 MMD 预设。预览默认采用 Phong、1 倍采样并关闭阴影，初始客户区为 960×640。只有 OBJ 线段的场景自动使用线框。
 
+![默认预览窗口中的模型、视图按钮和快捷键提示](docs/viewer.png)
+
+第一次演示可以按 `Space` 自动环绕，按方向键接管，按 `R` 复位，再点左侧视图比较同一角度的渲染结果。小窗口会将七个视图排在底部。按 `F1` 或运行 `viewer.exe --help` 查看键位。
+
 | 操作 | 效果 |
 |---|---|
-| 左键拖动 | 绕当前观察目标旋转，俯仰限制在 ±89° |
-| 右键拖动 | 在相机平面内平移，画面跟随鼠标，环绕中心一起移动 |
-| 滚轮向前 / 向后 | 拉近 / 拉远，保持垂直视场角不变 |
-| `R` | 恢复启动时的相机位置和观察目标，保留窗口大小 |
-| `1` / `2` / `3` / `4` | 线框 / Flat / Gouraud / Phong |
-| `D` / `U` / `V` | 深度 / UV / 世界空间插值法线。重复按当前键回到上一次数字键选择的模式 |
-| `N` / `S` | Phong 模式下切换法线贴图 / 阴影。切换视图后保留设置 |
-| `P` | 显示或隐藏阴影缓存状态、阴影图边长及分项耗时 |
-| `F1` / `F12` | 查看快捷键 / 把当前渲染帧保存到工作目录下的 `captures/` |
-| `Esc` | 退出预览 |
+| `W` / `S`、`+` / `-` 或滚轮 | 推近 / 拉远，保持垂直视场角不变 |
+| `A` / `D`、`Q` / `E` | 相机在观察平面内左移 / 右移、下降 / 上升，目标同步平移。右键拖动则让画面跟随鼠标 |
+| 方向键或左键拖动画面 | 环绕当前目标，俯仰限制在 ±89° |
+| `Shift` / `R` | 按住 Shift 让键盘移动加速一倍。R 恢复初始机位，保留视图和光照设置 |
+| `Space` | 开始或暂停自动环绕。手动移动、失焦、最小化或打开帮助会停止环绕 |
+| `1` / `2` / `3` / `4` | 线框 / Flat / Gouraud / Phong，设为基础视图 |
+| `5` / `6` / `7` | 深度 / UV / 世界空间插值法线。数字键直接选择，重复按保持当前视图 |
+| `U` / `V` | 在 UV / 法线和上次选择的基础视图之间切换 |
+| `N` / `L` | Phong 下切换法线贴图 / 阴影，也可点击对应按钮。切换视图后保留设置 |
+| `P` / `H` | 展开分项计时 / 隐藏或恢复整个操作栏 |
+| `F11` / `F12` | 切换全屏 / 保存当前渲染帧到工作目录下的 `captures/` |
+| `F1` / `Esc` | 打开或收起帮助。Esc 依次收起帮助、退出全屏、关闭窗口 |
 
 默认洛天依素材没有法线贴图。要对照贴图细节，使用上面的头部模型，在 Phong 下按 `N`。按 `V` 看到的是几何法线插值，不含法线贴图扰动。深度视图按本帧有效深度范围映射，近亮远暗，背景为黑色。
 
-拖动相机或滚动时，内部图像长边最多 640 像素。松键或停止滚动约 150 毫秒后，上限恢复到 1600 像素。拖动窗口边框时等比显示缓存帧，松开后按新画幅渲染。F12 保存内部尺寸的原图，不含标题和留边。需要清晰截图时请等交互结束再按。
+点按移动键微调，长按连续移动。鼠标拖动、滚轮缩放、按键移动和自动环绕时，内部图像长边最多 640 像素。松键、暂停或停止滚动约 150 毫秒后，上限恢复到 1600 像素。拖动窗口边框时等比显示缓存帧，松开后按新画幅渲染。F12 保存内部尺寸的原图，操作栏、计时和留边均不会写入 PNG。需要清晰截图时先暂停并等待尺寸恢复。
 
 标题中的 `ms` 只计最近一次 `Scene::render` 耗时。`FPS` 取最近约一秒新帧交付的实际间隔，重绘缓存不计数。模式、渲染选项或尺寸改变后重新采样，样本不足或空闲约一秒时显示 `-- FPS`。`tris` 是场景输入三角形总数，包含背面和画面外的三角形。
 
-按 `4`、`P`、`S` 后拖动相机。第一次开启阴影时会看到“重建”，后续在几何、单位光向和阴影图边长都相同时显示“命中”。边长取内部宽、高和 1024 的最大值。关闭阴影或切换到调试视图会暂停使用缓存，返回后再次检查。每个窗口只保留最近一张阴影图。
+按 `4`、`P`、`L` 后拖动相机。第一次开启阴影时会看到“重建”，后续在几何、单位光向和阴影图边长都相同时显示“命中”。边长取内部宽、高和 1024 的最大值。关闭阴影或切换到调试视图会暂停使用缓存，返回后再次检查。每个窗口只保留最近一张阴影图。
 
-分项时间均为毫秒。阴影包含光照参数准备和缓存检查或重建，主趟含相机设置、清屏和绘制，后处理含深度可视化和降采样。前三项合计为渲染耗时。显示单列统计补行和 GDI 提交。按 `P` 只切换标题，不会触发渲染。
+分项时间均为毫秒。阴影包含光照参数准备和缓存检查或重建，主趟含相机设置、清屏和绘制，后处理含深度可视化和降采样。前三项合计为渲染耗时。显示单列统计补行、操作栏合成和 GDI 提交。按 `P` 或 `H` 只更新界面，不触发场景渲染。
 
-在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 默认开启的五项测试无需打开窗口。
+在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 默认开启的七项测试无需打开窗口。
 
 - `viewer.orbit_camera` 验证相机旋转、极点保护、缩放和通过真实投影矩阵得到的平移像素数。
+- `viewer.camera_input` 重放点按、长按、反向组合键、加速、自动环绕和手动接管，检查长帧位移上限。
 - `viewer.camera_render` 加载固定头部模型，检查旋转能改变画面，复位后与同次运行的首帧逐字节一致。
 - `viewer.render_debug` 对比七种渲染输出，检查视图切换、法线贴图、阴影、深度一致性、线段裁剪和帧率计算。
 - `viewer.frame` 在 Windows 上用 GDI 内存位图检查行对齐、颜色、方向和留边。
+- `viewer.overlay` 用内存位图检查高 DPI 与紧凑布局的按钮命中、帮助遮挡和隐藏后的纯画面。
 - `renderer.context` 检查跨帧容量复用、清屏、阴影图失效及各视图与独立渲染的逐字节一致性。
+
+在键鼠交互版本中，Windows 的 Debug 和 Release 均通过 7 项测试。实际窗口另检查了自动环绕接管、按钮点选、鼠标拖动、全屏与帮助的退出顺序。26 张固定机位截图与同参数的命令行 PNG 逐字节一致，复现方法见[截图对照](docs/demo.md#对照预览截图与命令行结果)。
 
 ### 复测渲染性能
 
@@ -516,8 +568,10 @@ Project1/
 viewer/
 ├── viewer_main.cpp    解析模型路径、加载和准备场景
 ├── OrbitCamera.*      环绕、平移、缩放和复位
+├── CameraInput.h      按键状态、按时间移动和自动环绕
 ├── RenderDebug.h      视图状态、光照开关与帧率统计
 ├── PreviewWindow.*    Win32 输入、消息循环与按需渲染
+├── PreviewOverlay.*   操作栏、帮助、分项计时与按钮命中
 └── PreviewFrame.h     管理缓存帧、行对齐和 GDI 显示
 ```
 

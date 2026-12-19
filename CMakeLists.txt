@@ -69,7 +69,7 @@ set_target_properties(renderer PROPERTIES
 # 轨道相机只依赖渲染器的数学类型，允许在无窗口的环境中测试交互计算。
 include(CTest)
 if(WIN32 OR BUILD_TESTING)
-    add_library(viewer_camera STATIC viewer/OrbitCamera.cpp viewer/OrbitCamera.h)
+    add_library(viewer_camera STATIC viewer/OrbitCamera.cpp viewer/OrbitCamera.h viewer/CameraInput.h)
     target_include_directories(viewer_camera PUBLIC viewer Project1)
     target_link_libraries(viewer_camera PUBLIC tinyrenderer_options)
     set_target_properties(viewer_camera PROPERTIES CXX_EXTENSIONS OFF)
@@ -79,6 +79,10 @@ if(BUILD_TESTING)
     add_executable(orbit_camera_test tests/orbit_camera_test.cpp)
     target_link_libraries(orbit_camera_test PRIVATE viewer_camera tinyrenderer_lib)
     add_test(NAME viewer.orbit_camera COMMAND orbit_camera_test)
+
+    add_executable(camera_input_test tests/camera_input_test.cpp)
+    target_link_libraries(camera_input_test PRIVATE viewer_camera)
+    add_test(NAME viewer.camera_input COMMAND camera_input_test)
 
     add_executable(camera_render_test tests/camera_render_test.cpp)
     target_link_libraries(camera_render_test PRIVATE viewer_camera tinyrenderer_lib)
@@ -103,6 +107,11 @@ target_link_libraries(render_benchmark PRIVATE tinyrenderer_lib)
 
 # Win32 只负责窗口、输入与像素显示，离线渲染器和核心库不依赖 GDI。
 if(WIN32)
+    add_library(viewer_overlay STATIC viewer/PreviewOverlay.cpp viewer/PreviewOverlay.h)
+    target_link_libraries(viewer_overlay PUBLIC tinyrenderer_lib viewer_camera user32 gdi32)
+    target_compile_definitions(viewer_overlay PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    set_target_properties(viewer_overlay PROPERTIES CXX_EXTENSIONS OFF)
+
     add_executable(viewer
         viewer/viewer_main.cpp
         viewer/PreviewFrame.h
@@ -110,8 +119,7 @@ if(WIN32)
         viewer/PreviewWindow.h
         viewer/RenderDebug.h
     )
-    target_link_libraries(viewer PRIVATE tinyrenderer_lib viewer_camera user32 gdi32)
-    target_compile_definitions(viewer PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    target_link_libraries(viewer PRIVATE viewer_overlay)
     set_target_properties(viewer PROPERTIES
         CXX_EXTENSIONS OFF
         VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -123,6 +131,11 @@ if(WIN32)
         target_link_libraries(viewer_frame_test PRIVATE tinyrenderer_lib gdi32)
         target_compile_definitions(viewer_frame_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
         add_test(NAME viewer.frame COMMAND viewer_frame_test)
+
+        add_executable(viewer_overlay_test tests/viewer_overlay_test.cpp)
+        target_link_libraries(viewer_overlay_test PRIVATE viewer_overlay)
+        add_test(NAME viewer.overlay COMMAND viewer_overlay_test
+                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
 endif()
 

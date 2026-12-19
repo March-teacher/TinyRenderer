@@ -30,7 +30,7 @@ namespace {
         // 键盘映射与实际输出都要验证，防止两个模式误用同一着色器。
         constexpr std::array modes{ShaderMode::Wire, ShaderMode::Flat, ShaderMode::Gouraud,
                                    ShaderMode::Phong, ShaderMode::Normal, ShaderMode::UV, ShaderMode::Depth};
-        constexpr char keys[] = "1234VUD";
+        constexpr char keys[] = "1234765";
         std::array<TGAImage, modes.size()> frames;
         TGAImage depth;
         for (size_t i = 0; i < modes.size(); ++i) {
@@ -59,13 +59,14 @@ namespace {
             for (size_t j = 0; j < i; ++j) check(!same(image, frames[j]), "duplicate views");
         }
         check(same(frames.back(), depth), "depth view disagrees with Phong depth buffer");
-        check(!debug.key('S') && !debug.key('N'), "inactive controls in depth mode");
-        check(debug.key('D') && debug.settings().mode == ShaderMode::Phong, "return to Phong");
+        check(!debug.key('L') && !debug.key('N'), "inactive controls in depth mode");
+        check(!debug.key('5') && !debug.key('D') && !debug.key('S'), "view keys conflict with movement");
+        check(debug.key('4') && debug.settings().mode == ShaderMode::Phong, "return to Phong");
         check(debug.key('N') && !debug.settings().normal_map, "toggle normal map");
         debug.settings().apply(opt);
         const auto plain = scene.render(opt);
         check(!same(plain, frames[3]), "normal map has no effect");
-        check(debug.key('S') && debug.settings().shadow, "enable shadows");
+        check(debug.key('L') && debug.settings().shadow, "enable shadows");
         debug.settings().apply(opt);
         check(!same(plain, scene.render(opt)), "shadow toggle has no effect");
         check(debug.key('2') && !debug.settings().shadow, "Flat should skip shadow pass");

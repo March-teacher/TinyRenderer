@@ -47,7 +47,7 @@ public:
         return {mode_, lit && normal_map_ && has_normal_map_, lit && shadow_};
     }
 
-    // 数字直接选择基础模式。再次按当前调试键时，回到上一次数字键选择的模式。
+    // 1 到 7 直接选择视图，重复数字不改变画面。U/V 在调试视图和基础着色间切换。
     bool key(unsigned key) {
         if (!triangles_) return false;
         const auto toggle = [this](ShaderMode view) {
@@ -59,13 +59,15 @@ public:
         case '2': base_ = mode_ = ShaderMode::Flat;    break;
         case '3': base_ = mode_ = ShaderMode::Gouraud; break;
         case '4': base_ = mode_ = ShaderMode::Phong;   break;
-        case 'D': toggle(ShaderMode::Depth);  break;
+        case '5': mode_ = ShaderMode::Depth;  break;
+        case '6': mode_ = ShaderMode::UV;     break;
+        case '7': mode_ = ShaderMode::Normal; break;
         case 'U': toggle(ShaderMode::UV);     break;
         case 'V': toggle(ShaderMode::Normal); break;
         case 'N':
             if (mode_ == ShaderMode::Phong && has_normal_map_) normal_map_ = !normal_map_;
             break;
-        case 'S':
+        case 'L':
             if (mode_ == ShaderMode::Phong) shadow_ = !shadow_;
             break;
         default: return false;

@@ -1,12 +1,10 @@
 #include "PreviewWindow.h"
 #include "OrbitCamera.h"
-#include "PreviewFrame.h"
-#include "RenderDebug.h"
+#include "PreviewOverlay.h"
 #include "image_io.h"
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
-#include <iterator>
 #include <sstream>
 #include <system_error>
 #include <windowsx.h>
@@ -15,6 +13,8 @@ namespace {
     enum class Drag { None, Orbit, Pan };
     constexpr UINT_PTR wheel_timer = 1;
     constexpr UINT_PTR idle_timer = 2;
+    constexpr UINT_PTR camera_timer = 3;
+    constexpr UINT_PTR notice_timer = 4;
     constexpr UINT wheel_idle_ms = 150;
     constexpr UINT stats_idle_ms = 1000;
     using Clock = std::chrono::steady_clock;
@@ -24,13 +24,19 @@ namespace {
         RenderDebug debug;
         RenderContext context;
         PreviewFrame frame;
+        CameraInput input;
+        PreviewOverlay overlay;
         FrameRate rate;
+        std::wstring model_name;
         double display_ms = 0;
         bool show_profile = false;
         std::wstring notice;
         bool save_requested = false;
         bool title_dirty = false;
-        bool help_requested = false;
+        bool help = false;
+        bool hud = true;
+        bool fullscreen = false;
+        WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
         Drag drag = Drag::None;
         POINT last{};
         bool scrolling = false;
@@ -38,7 +44,7 @@ namespace {
         bool dirty = true;
     };
 
-    void update_title(HWND hwnd, const WindowState& state, const std::wstring& model_name) {
+    void update_title(HWND hwnd, const WindowState& state) {
         const auto settings = state.debug.settings();
         std::wostringstream title;
         title << L"TinyRenderer | ";
@@ -46,7 +52,7 @@ namespace {
         title << state.debug.name();
         if (settings.mode == ShaderMode::Phong) {
             title << L"  N:" << (!state.debug.has_normal_map() ? L"无贴图" : settings.normal_map ? L"开" : L"关")
-                  << L" S:" << (settings.shadow ? L"开" : L"关");
+                  << L" L:" << (settings.shadow ? L"开" : L"关");
         }
         const auto& stats = state.context.stats();
         title << std::fixed << std::setprecision(1);
@@ -62,13 +68,28 @@ namespace {
               << L"  " << stats.total_ms() << L" ms  ";
         if (state.rate.fps() > 0) title << state.rate.fps();
         else title << L"--";
-        title << L" FPS  " << state.debug.triangles() << L" tris | P 计时  F1 帮助 | " << model_name;
+        title << L" FPS  " << state.debug.triangles() << L" tris | ";
+        if (state.help) title << L"快捷键 | ";
+        if (state.input.automatic()) title << L"自动环绕 | ";
+        if (!state.hud) title << L"H 显示 | ";
+        title << L"P 计时  F1 帮助 | " << state.model_name;
         SetWindowTextW(hwnd, title.str().c_str());
+    }
+
+    void refresh_ui(HWND hwnd, WindowState& state) {
+        state.title_dirty = true;
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+
+    void notify(HWND hwnd, WindowState& state, const std::wstring& message) {
+        state.notice = message;
+        SetTimer(hwnd, notice_timer, 2200, nullptr);
+        refresh_ui(hwnd, state);
     }
 
     // 文件名只用 ASCII，工作目录中的中文不经过窄字符串转码。
     // 进程号与序号区分并行窗口和连续截图，已存在的名称一律跳过。
-    void save_frame(WindowState& state) {
+    void save_frame(HWND hwnd, WindowState& state) {
         namespace fs = std::filesystem;
         std::error_code error;
         fs::create_directories("captures", error);
@@ -80,10 +101,10 @@ namespace {
             if (!fs::exists(path, error)) break;
         }
         if (!error && write_png_file(state.frame.image(), path)) {
-            state.notice = L"已保存 " + fs::path(path).wstring();
+            notify(hwnd, state, L"已保存 " + fs::path(path).wstring());
             std::cout << "已保存 " << path << std::endl;
         } else {
-            state.notice = L"截图失败，请检查 captures 目录";
+            notify(hwnd, state, L"截图失败，请检查 captures 目录");
             std::cerr << "截图失败，请检查 captures 目录和写入权限。\n";
         }
     }
@@ -122,6 +143,86 @@ namespace {
         state.dirty = true;
     }
 
+    using Key = CameraInput::Key;
+    Key camera_key(WPARAM code) {
+        switch (code) {
+        case VK_LEFT:  return Key::Left;
+        case VK_RIGHT: return Key::Right;
+        case VK_UP:    return Key::Up;
+        case VK_DOWN:  return Key::Down;
+        case 'A': return Key::A;
+        case 'D': return Key::D;
+        case 'Q': return Key::Q;
+        case 'E': return Key::E;
+        case 'W': return Key::W;
+        case 'S': return Key::S;
+        case VK_ADD: case VK_OEM_PLUS: return Key::Plus;
+        case VK_SUBTRACT: case VK_OEM_MINUS: return Key::Minus;
+        default: return Key::Count;
+        }
+    }
+
+    int client_height(HWND hwnd) {
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        return client.bottom;
+    }
+
+    void sync_motion(HWND hwnd, WindowState& state) {
+        // 计时器只负责唤醒消息循环。多个 WM_TIMER 可以合并，运动量按实际时间计算。
+        if (state.input.active()) {
+            if (!SetTimer(hwnd, camera_timer, 16, nullptr)) state.input.stop();
+        } else KillTimer(hwnd, camera_timer);
+        state.dirty = true;
+        refresh_ui(hwnd, state);
+    }
+
+    void stop_motion(HWND hwnd, WindowState& state) {
+        if (!state.input.active()) return;
+        state.input.stop();
+        sync_motion(hwnd, state);
+    }
+
+    void toggle_fullscreen(HWND hwnd, WindowState& state) {
+        // 保存普通窗口的位置和最大化状态。全屏使用当前显示器的物理像素范围。
+        constexpr UINT flags = SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_NOZORDER | SWP_NOACTIVATE;
+        if (!state.fullscreen) {
+            MONITORINFO monitor{sizeof(MONITORINFO)};
+            if (!GetWindowPlacement(hwnd, &state.placement) ||
+                !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+            const RECT& r = monitor.rcMonitor;
+            SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) & ~WS_OVERLAPPEDWINDOW);
+            SetWindowPos(hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, flags);
+        } else {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_OVERLAPPEDWINDOW);
+            SetWindowPlacement(hwnd, &state.placement);
+            SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE);
+        }
+        state.fullscreen = !state.fullscreen;
+    }
+
+    // 键盘和操作栏共用一条视图切换路径。重复选择当前视图不触发渲染。
+    bool select_view(HWND hwnd, WindowState& state, unsigned code) {
+        if ((code < '1' || code > '7') && code != 'U' && code != 'V' &&
+            code != 'N' && code != 'L') return false;
+        if (state.debug.key(code)) {
+            state.dirty = true;
+        } else if (!state.debug.triangles() && code != '1') {
+            notify(hwnd, state, L"当前模型只有线段，使用线框视图");
+            return true;
+        } else if (code == 'N' || code == 'L') {
+            notify(hwnd, state, state.debug.settings().mode == ShaderMode::Phong
+                ? L"当前模型没有法线贴图" : L"请先按 4 切换到 Phong 视图");
+            return true;
+        }
+        if (!state.notice.empty()) {
+            state.notice.clear();
+            KillTimer(hwnd, notice_timer);
+        }
+        refresh_ui(hwnd, state);
+        return true;
+    }
+
     // CreateWindowExW 在返回 HWND 前就会发送消息，因此从 WM_NCCREATE 开始绑定状态。
     LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (msg == WM_NCCREATE) {
@@ -132,8 +233,27 @@ namespace {
         if (!state) return DefWindowProcW(hwnd, msg, wp, lp);
 
         switch (msg) {
+        case WM_GETMINMAXINFO: {
+            // 缩到紧凑布局后，仍给 F1 帮助保留完整的按键说明。
+            auto* size = reinterpret_cast<MINMAXINFO*>(lp);
+            size->ptMinTrackSize = {450, 340};
+            return 0;
+        }
+        case WM_SETCURSOR: {
+            POINT point{};
+            if (LOWORD(lp) == HTCLIENT && state->hud && !state->help &&
+                GetCursorPos(&point) && ScreenToClient(hwnd, &point) && state->overlay.hit_test(point)) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            break;
+        }
         case WM_LBUTTONDOWN:
         case WM_RBUTTONDOWN:
+            if (state->help) return 0;
+            if (msg == WM_LBUTTONDOWN && state->hud && state->drag == Drag::None &&
+                select_view(hwnd, *state, state->overlay.hit_test(client_point(lp)))) return 0;
+            stop_motion(hwnd, *state);
             // 同时按两键时由先按下的键控制，避免中途跳到另一种操作。
             if (state->drag == Drag::None) {
                 SetCapture(hwnd);
@@ -160,10 +280,14 @@ namespace {
             return 0;
         case WM_CANCELMODE:
         case WM_KILLFOCUS:
+            state->input.shift(false);
+            stop_motion(hwnd, *state);
             end_drag(hwnd, *state);
             end_scroll(hwnd, *state);
             break;
         case WM_MOUSEWHEEL:
+            if (state->help) return 0;
+            stop_motion(hwnd, *state);
             // 高精度滚轮可以一次不足一格。连续滚动会重启同一个计时器。
             if (GET_WHEEL_DELTA_WPARAM(wp) == 0) return 0;
             state->camera.zoom(double(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA);
@@ -171,11 +295,24 @@ namespace {
             state->dirty = true;
             return 0;
         case WM_TIMER:
+            if (wp == camera_timer) {
+                if (state->input.active()) {
+                    state->input.tick(Clock::now(), state->camera, client_height(hwnd));
+                    state->dirty = true;
+                }
+                return 0;
+            }
+            if (wp == notice_timer) {
+                KillTimer(hwnd, notice_timer);
+                state->notice.clear();
+                refresh_ui(hwnd, *state);
+                return 0;
+            }
             if (wp == idle_timer) {
-                // 停止交互后只更新标题，不为刷新统计而额外渲染。
+                // 停止交互后只刷新标题和操作栏，不为统计额外渲染。
                 KillTimer(hwnd, idle_timer);
                 state->rate.reset();
-                state->title_dirty = true;
+                refresh_ui(hwnd, *state);
                 return 0;
             }
             if (wp == wheel_timer) {
@@ -184,6 +321,7 @@ namespace {
             }
             break;
         case WM_ENTERSIZEMOVE:
+            stop_motion(hwnd, *state);
             state->resizing = true;
             return 0;
         case WM_EXITSIZEMOVE:
@@ -198,6 +336,7 @@ namespace {
         }
         case WM_SIZE:
             // 连续拖动期间只重绘缓存。退出系统的移动/缩放循环后再渲染最终尺寸。
+            if (wp == SIZE_MINIMIZED) stop_motion(hwnd, *state);
             state->dirty = wp != SIZE_MINIMIZED;
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
@@ -206,33 +345,79 @@ namespace {
             HDC dc = BeginPaint(hwnd, &ps);
             RECT client{};
             GetClientRect(hwnd, &client);
-            if (!IsRectEmpty(&ps.rcPaint))
-                state->frame.paint(dc, client.right, client.bottom);
+            if (!IsRectEmpty(&ps.rcPaint)) {
+                const OverlayInfo info{state->model_name, state->debug, state->input,
+                    state->context.stats(), state->notice, state->rate.fps(), state->display_ms,
+                    state->hud, state->show_profile, state->help};
+                state->overlay.paint(dc, client.right, client.bottom, GetDpiForWindow(hwnd), state->frame, info);
+            }
             EndPaint(hwnd, &ps);
             return 0;
         }
-        case WM_KEYDOWN:
+        case WM_KEYUP: {
+            if (wp == VK_SHIFT) {
+                state->input.shift(false);
+                if (state->input.active()) refresh_ui(hwnd, *state);
+                return 0;
+            }
+            const Key key = camera_key(wp);
+            if (state->input.pressed(key)) {
+                state->input.up(key);
+                sync_motion(hwnd, *state);
+                return 0;
+            }
+            break;
+        }
+        case WM_KEYDOWN: {
             // 第 30 位表示按键原本已按下。跳过自动重复，避免开关抖动和连续写盘。
             if (lp & (1L << 30)) return 0;
-            if (wp == VK_F1) {
-                state->help_requested = true;
+            if (wp == VK_SHIFT) {
+                state->input.shift(true);
+                if (state->input.active()) refresh_ui(hwnd, *state);
+                return 0;
+            }
+            if (wp == VK_F1 || (wp == VK_ESCAPE && state->help)) {
+                end_drag(hwnd, *state);
+                end_scroll(hwnd, *state);
+                stop_motion(hwnd, *state);
+                state->help = !state->help;
+                refresh_ui(hwnd, *state);
+                return 0;
+            }
+            if (state->help) return 0;
+            if (wp == VK_F11 || (wp == VK_ESCAPE && state->fullscreen)) {
+                toggle_fullscreen(hwnd, *state);
                 return 0;
             }
             if (wp == VK_F12) {
                 state->save_requested = true;
                 return 0;
             }
-            if (wp == 'P') {
-                // 切换统计面板只读上一帧数据，不能让观察行为触发一次额外渲染。
-                state->show_profile = !state->show_profile;
-                state->title_dirty = true;
+            if (wp == 'P' || wp == 'H') {
+                // 只刷新显示层，切换帮助、统计和纯画面都不需要重新绘制场景。
+                if (wp == 'P') state->show_profile = !state->show_profile;
+                else state->hud = !state->hud;
+                refresh_ui(hwnd, *state);
                 return 0;
             }
-            if (state->debug.key(static_cast<unsigned>(wp))) {
-                state->dirty = true;
+            if (wp == VK_SPACE) {
+                end_drag(hwnd, *state);
+                end_scroll(hwnd, *state);
+                state->input.toggle_auto(Clock::now());
+                sync_motion(hwnd, *state);
                 return 0;
             }
+            const Key key = camera_key(wp);
+            if (key != Key::Count) {
+                state->input.down(key, Clock::now(), state->camera, client_height(hwnd));
+                sync_motion(hwnd, *state);
+                return 0;
+            }
+            const unsigned code = static_cast<unsigned>(wp >= VK_NUMPAD1 && wp <= VK_NUMPAD7
+                ? '1' + wp - VK_NUMPAD1 : wp);
+            if (select_view(hwnd, *state, code)) return 0;
             if (wp == 'R') {
+                stop_motion(hwnd, *state);
                 end_drag(hwnd, *state);
                 end_scroll(hwnd, *state);
                 state->camera.reset();
@@ -244,8 +429,11 @@ namespace {
                 return 0;
             }
             break;
+        }
         case WM_DESTROY:
             KillTimer(hwnd, idle_timer);
+            KillTimer(hwnd, camera_timer);
+            KillTimer(hwnd, notice_timer);
             end_drag(hwnd, *state);
             end_scroll(hwnd, *state);
             state->dirty = false;
@@ -267,8 +455,8 @@ namespace {
         if (w <= 0 || h <= 0) return;
         state.dirty = false;
 
-        // 拖动和滚动时先渲染小图。松键或滚轮停下时，按最终姿态补一帧清晰图。
-        const bool interacting = state.drag != Drag::None || state.scrolling;
+        // 拖动、滚动、按键和自动环绕共用低分辨率预览。停止后补一帧清晰图。
+        const bool interacting = state.drag != Drag::None || state.scrolling || state.input.active();
         const double limit = interacting ? 640.0 : 1600.0;
         const double scale = std::min(1.0, limit / std::max(w, h));
         opt.width = std::max(1L, std::lround(w * scale));
@@ -289,7 +477,6 @@ namespace {
         const auto& image = scene.render(opt, state.context);
         const auto display_start = Clock::now();
         state.frame.set(image);
-        state.notice.clear();
         InvalidateRect(hwnd, nullptr, FALSE);
         UpdateWindow(hwnd); // 持续移动时及时显示本帧，避免 WM_PAINT 一直排在输入之后。
         // 显示计时包含行补齐和同步 GDI 提交，不含截图写盘、等待输入或显示器扫描。
@@ -321,6 +508,7 @@ int run_preview(const Scene& scene, RenderOptions options, const std::wstring& m
     if (!AdjustWindowRectExForDpi(&rect, style, FALSE, 0, GetDpiForSystem()))
         window_error("AdjustWindowRectExForDpi");
     WindowState state{OrbitCamera(options.eye, options.center, options.fov), RenderDebug(scene, options)};
+    state.model_name = model_name;
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"TinyRenderer", style,
                                 CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left,
                                 rect.bottom - rect.top, nullptr, nullptr, wc.hInstance, &state);
@@ -332,22 +520,14 @@ int run_preview(const Scene& scene, RenderOptions options, const std::wstring& m
         MSG msg{};
         while (msg.message != WM_QUIT) {
             render_if_needed(hwnd, state, scene, options);
-            // 同一批输入里可以先切换视图再截图。先交付目标帧，再处理文件和对话框。
+            // 同一批输入里可以先切换视图再截图。先交付目标帧，再处理文件。
             if (state.save_requested && state.frame.width() > 0 && !state.dirty) {
                 state.save_requested = false;
-                save_frame(state);
-                state.title_dirty = true;
+                save_frame(hwnd, state);
             }
             if (state.title_dirty) {
                 state.title_dirty = false;
-                update_title(hwnd, state, model_name);
-            }
-            if (state.help_requested) {
-                state.help_requested = false;
-                wchar_t help[sizeof(preview_help)]{};
-                MultiByteToWideChar(CP_UTF8, 0, preview_help, -1, help, static_cast<int>(std::size(help)));
-                MessageBoxW(hwnd, help, L"TinyRenderer · 快捷键", MB_OK | MB_ICONINFORMATION);
-                continue; // 模态对话框可能触发失焦或计时器，重新检查画质和统计状态。
+                update_title(hwnd, state);
             }
             // 空闲时阻塞等待。一次 WM_PAINT 只显示图像，不会触发新的渲染。
             const int status = GetMessageW(&msg, nullptr, 0, 0);
@@ -360,7 +540,7 @@ int run_preview(const Scene& scene, RenderOptions options, const std::wstring& m
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
                 MSG next{};
-                if (state.save_requested || state.help_requested || count == max_batch ||
+                if (state.save_requested || count == max_batch ||
                     !PeekMessageW(&next, nullptr, 0, 0, PM_REMOVE)) break;
                 msg = next;
             }

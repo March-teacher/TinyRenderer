@@ -40,8 +40,9 @@ int wmain(int argc, wchar_t** argv) try {
         const std::wstring_view arg(argv[i]);
         if (arg == L"--help" || arg == L"-h") {
             std::cout << "用法: viewer.exe [--mmd] [模型.obj ...]\n"
-                         "无参数时预览洛天依。\n"
-                      << preview_help << '\n';
+                         "无参数时预览洛天依。\n";
+            for (const auto& entry : preview_help)
+                std::cout << entry.keys << "    " << entry.action << '\n';
             return 0;
         }
         if (arg == L"--mmd") {
