@@ -4,15 +4,15 @@
 //
 // 它复刻了固定管线中不可编程的那几级，把可编程的两级留给 IShader：
 //
-//   模型空间 ──ModelView──> 观察空间 ──Projection──> 裁剪空间
+//   世界空间 ──pass.view──> 观察空间 ──pass.projection──> 裁剪空间
 //        │                                              │
 //        └─────────── 由 IShader::vertex() 负责 ─────────┘
 //                                                        │
 //                        近平面裁剪 → 透视除法 → 视口变换 → 光栅化
 //                                                        │
-//                                          逐片元调用 IShader::fragment()
+//                                          深度测试 → IShader::fragment()
 //                                                        │
-//                                              深度测试 → 写入帧缓冲
+//                                              通过着色后写入帧缓冲
 //
 // 坐标空间速查：
 //   模型空间  obj 文件里的原始坐标
@@ -24,31 +24,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #include <vector>
 #include "geometry.h"
+#include "pass_matrices.h"
 #include "tgaimage.h"
-
-// ── 三个全局变换矩阵 ─────────────────────────────────────────────────────────
-// 之所以做成全局量，是为了贴近 OpenGL 固定管线的心智模型：先设置矩阵状态，
-// 再提交几何。着色器在 vertex() 里读它们，管线在光栅化时读 ViewportMatrix。
-extern mat<4, 4> ModelView;        // 世界空间 → 观察空间
-extern mat<4, 4> ProjectionMatrix; // 观察空间 → 裁剪空间
-extern mat<4, 4> ViewportMatrix;   // NDC → 屏幕空间
-
-// 构造观察矩阵：把相机搬到原点、让它沿 -z 方向看向 center。
-// up 只用来确定"哪边是上"，不需要严格垂直于视线方向。
-void lookat(const vec3& eye, const vec3& center, const vec3& up);
-
-// 透视投影：近大远小。fov_deg 是垂直视场角（度），aspect = 宽/高。
-// znear/zfar 是近远裁剪面到相机的距离，均取正值。
-void perspective(double fov_deg, double aspect, double znear, double zfar);
-
-// 正交投影：平行光没有"投影中心"，做阴影贴图时必须用它，
-// 否则阴影会像被一个点光源投出来一样发散。
-// half_height 是可视范围的半高，可视半宽 = half_height * aspect。
-void orthographic(double half_height, double aspect, double znear, double zfar);
-
-// 视口变换：把 NDC 的 [-1,1]² 映射到 [x, x+w] × [y, y+h] 像素范围，
-// 同时把 NDC 的 z ∈ [-1,1] 映射到深度缓冲惯用的 [0,1]。
-void viewport(int x, int y, int w, int h);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 可编程着色器接口
@@ -64,7 +41,8 @@ struct IShader {
     // 顶点着色器：处理三角形 iface 的第 nthvert(0/1/2) 个顶点，
     // 顺便把需要插值的属性写进自己的 varying 成员。
     // 返回值必须是 **裁剪空间** 的齐次坐标（还没做透视除法）。
-    virtual vec4 vertex(int iface, int nthvert) = 0;
+    // pass 只在本次调用内借用。五种着色器共享同一条坐标变换路径。
+    virtual vec4 vertex(const PassMatrices& pass, int iface, int nthvert) = 0;
 
     // 片元着色器：bar 是该像素相对于当前三角形三个顶点的重心坐标
     //（已做透视校正，三个分量之和为 1）。
@@ -97,7 +75,8 @@ struct RenderTarget {
 // 光栅化一个三角形。clip 是三个顶点在 **裁剪空间** 的齐次坐标，
 // 必须与调用 shader.vertex() 的顺序一致（片元里的重心坐标依此为准）。
 // backface_cull 为 true 时丢弃背向相机的三角形。
-void rasterize(const vec4 clip[3], IShader& shader, RenderTarget& target, bool backface_cull);
+void rasterize(const PassMatrices& pass, const vec4 clip[3], IShader& shader,
+               RenderTarget& target, bool backface_cull);
 
 // 把深度缓冲可视化成灰度图：近处亮、远处暗，未覆盖的像素为黑。
 // 只在有几何的像素范围内做归一化，否则整张图会被 +∞ 压成全黑。

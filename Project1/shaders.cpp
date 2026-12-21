@@ -41,11 +41,6 @@ namespace {
                           linear_to_srgb_channel(linear_rgb.z) });
     }
 
-    // 顶点变换的公共部分：世界坐标 → 裁剪空间齐次坐标
-    inline vec4 to_clip(const vec3& world) {
-        return ProjectionMatrix * (ModelView * embed<4>(world, 1.0));
-    }
-
     // ── 阴影查询
     // 原理：从光源视角先渲染一张深度图。着色时把当前像素的世界坐标变换到
     // 光源视角的屏幕空间，如果它的深度明显大于深度图里记录的值，
@@ -150,8 +145,8 @@ vec3 TangentFrame::to_world(const vec3& n, const vec3& sample) const {
 // ─────────────────────────────────────────────────────────────────────────────
 // DepthShader
 // ─────────────────────────────────────────────────────────────────────────────
-vec4 DepthShader::vertex(const int iface, const int nthvert) {
-    return to_clip(model.vert(iface, nthvert));
+vec4 DepthShader::vertex(const PassMatrices& pass, const int iface, const int nthvert) {
+    return pass.clip(model.vert(iface, nthvert));
 }
 
 bool DepthShader::fragment(const vec3&, TGAColor& color) {
@@ -163,12 +158,12 @@ bool DepthShader::fragment(const vec3&, TGAColor& color) {
 // ─────────────────────────────────────────────────────────────────────────────
 // FlatShader
 // ─────────────────────────────────────────────────────────────────────────────
-vec4 FlatShader::vertex(const int iface, const int nthvert) {
+vec4 FlatShader::vertex(const PassMatrices& pass, const int iface, const int nthvert) {
     cur_face = iface;
     const vec3 world = model.vert(iface, nthvert);
     varying_world.set_col(nthvert, world);
     varying_uv.set_col(nthvert, model.uv(iface, nthvert));
-    return to_clip(world);
+    return pass.clip(world);
 }
 
 bool FlatShader::fragment(const vec3& bar, TGAColor& color) {
@@ -192,12 +187,12 @@ bool FlatShader::fragment(const vec3& bar, TGAColor& color) {
 // ─────────────────────────────────────────────────────────────────────────────
 // GouraudShader
 // ─────────────────────────────────────────────────────────────────────────────
-vec4 GouraudShader::vertex(const int iface, const int nthvert) {
+vec4 GouraudShader::vertex(const PassMatrices& pass, const int iface, const int nthvert) {
     cur_face = iface;
     // 光照在 **顶点** 上就算完了，片元阶段只剩一次插值
     varying_intensity[nthvert] = std::max(0.0, model.normal(iface, nthvert) * light.light_dir);
     varying_uv.set_col(nthvert, model.uv(iface, nthvert));
-    return to_clip(model.vert(iface, nthvert));
+    return pass.clip(model.vert(iface, nthvert));
 }
 
 bool GouraudShader::fragment(const vec3& bar, TGAColor& color) {
@@ -212,14 +207,14 @@ bool GouraudShader::fragment(const vec3& bar, TGAColor& color) {
 // ─────────────────────────────────────────────────────────────────────────────
 // PhongShader
 // ─────────────────────────────────────────────────────────────────────────────
-vec4 PhongShader::vertex(const int iface, const int nthvert) {
+vec4 PhongShader::vertex(const PassMatrices& pass, const int iface, const int nthvert) {
     cur_face = iface;
     face_dirty_ = true;
     const vec3 world = model.vert(iface, nthvert);
     varying_world .set_col(nthvert, world);
     varying_normal.set_col(nthvert, model.normal(iface, nthvert));
     varying_uv    .set_col(nthvert, model.uv(iface, nthvert));
-    return to_clip(world);
+    return pass.clip(world);
 }
 
 bool PhongShader::fragment(const vec3& bar, TGAColor& color) {
@@ -290,11 +285,11 @@ bool PhongShader::fragment(const vec3& bar, TGAColor& color) {
 // ─────────────────────────────────────────────────────────────────────────────
 // DebugShader
 // ─────────────────────────────────────────────────────────────────────────────
-vec4 DebugShader::vertex(const int iface, const int nthvert) {
+vec4 DebugShader::vertex(const PassMatrices& pass, const int iface, const int nthvert) {
     cur_face = iface;
     varying_normal.set_col(nthvert, model.normal(iface, nthvert));
     varying_uv    .set_col(nthvert, model.uv(iface, nthvert));
-    return to_clip(model.vert(iface, nthvert));
+    return pass.clip(model.vert(iface, nthvert));
 }
 
 bool DebugShader::fragment(const vec3& bar, TGAColor& color) {

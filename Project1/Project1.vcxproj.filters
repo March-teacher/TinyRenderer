@@ -30,6 +30,9 @@
     <ClCompile Include="shaders.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="pass_matrices.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="scene.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -57,6 +60,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="shaders.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="pass_matrices.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="scene.h">

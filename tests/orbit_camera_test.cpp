@@ -65,9 +65,9 @@ namespace {
         const int width = 961;
         opt.eye = camera.eye();
         opt.center = camera.center();
-        Scene{}.setup_camera(opt, width, height);
-        const vec4 clip = ProjectionMatrix * (ModelView * embed<4>(target));
-        const vec4 screen = ViewportMatrix * (clip / clip.w);
+        const auto pass = Scene{}.setup_camera(opt, width, height);
+        const vec4 clip = pass.clip(target);
+        const vec4 screen = pass.viewport * (clip / clip.w);
         check(close(screen.x, width / 2.0 + 37) && close(screen.y, height / 2.0 + 19),
               "pan did not follow the cursor at target depth");
     }

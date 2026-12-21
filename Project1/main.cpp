@@ -7,6 +7,7 @@
 #include <cwchar>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -151,7 +152,7 @@ namespace {
 
 } // namespace
 
-static int renderer_main(int argc, char** argv) {
+static int renderer_main(int argc, char** argv) try {
 #ifdef _WIN32
     // 源码和字符串常量都是 UTF-8（编译时带 /utf-8），而 Windows 控制台默认是
     // 本地代码页（简体中文环境下是 GBK），不改的话所有中文提示都会变成乱码。
@@ -274,6 +275,9 @@ static int renderer_main(int argc, char** argv) {
     }
 
     return 0;
+} catch (const std::exception& e) {
+    std::cerr << "[错误] 渲染失败 " << e.what() << '\n';
+    return 1;
 }
 
 #ifdef _WIN32

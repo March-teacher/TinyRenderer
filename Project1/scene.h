@@ -93,7 +93,7 @@ class Scene {
     std::shared_ptr<const GeometryVersion> geometry_ = std::make_shared<GeometryVersion>();
     void geometry_changed() { geometry_ = std::make_shared<GeometryVersion>(); }
 
-    void render_wireframe(TGAImage& image) const;
+    void render_wireframe(const PassMatrices& pass, TGAImage& image) const;
     void prepare_shadow(Lighting& light, int size, RenderContext& context) const;
     TGAImage& render_frame(const RenderOptions& opt, RenderContext& context, TGAImage* depth_out) const;
 
@@ -119,8 +119,8 @@ public:
     // 依据选项完成 fit / 加地板等预处理。渲染前调用一次。
     void prepare(const RenderOptions& opt);
 
-    // 设置本趟渲染的三个全局矩阵（供主趟和线框模式共用）
-    void setup_camera(const RenderOptions& opt, int w, int h) const;
+    // 返回当前主相机的变换，线框与实体共用。
+    [[nodiscard]] PassMatrices setup_camera(const RenderOptions& opt, int w, int h) const;
 
     // 离线与窗口共用这个入口。线框只画边，实体走光栅化管线。
     // depth_out 非空时额外写入主趟深度可视化图。线框模式将 *depth_out 置为空图。

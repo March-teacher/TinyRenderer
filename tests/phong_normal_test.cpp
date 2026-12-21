@@ -56,10 +56,11 @@ namespace {
         light.use_spec = false;
         light.ambient = 0;
         PhongShader shader(model, light);
+        const PassMatrices pass{}; // 本测试直接指定重心坐标，不依赖相机投影。
         const auto shade = [&](int face, vec3 direction) {
             light.light_dir = direction;
             // 同一实例交替绘制多个面，且不依赖哪个顶点最后提交。
-            for (int corner : {2, 0, 1}) shader.vertex(face, corner);
+            for (int corner : {2, 0, 1}) shader.vertex(pass, face, corner);
             TGAColor first, next;
             check(shader.fragment({0.2, 0.3, 0.5}, first), "discarded fragment");
             check(shader.fragment({0.5, 0.4, 0.1}, next), "discarded next fragment");
@@ -81,7 +82,7 @@ namespace {
 
         // 同一面的首个片元方程奇异，回退只对该片元生效。下一个片元仍须应用镜像 U。
         light.light_dir = {-1, 0, 0};
-        for (int corner : {0, 1, 2}) shader.vertex(7, corner);
+        for (int corner : {0, 1, 2}) shader.vertex(pass, 7, corner);
         TGAColor color;
         check(shader.fragment({1, 0, 0}, color) && color[2] == 0, "grazing fragment");
         check(shader.fragment({0, 0.5, 0.5}, color) && color[2] == 204, "per-fragment recovery");

@@ -63,7 +63,7 @@ struct DepthShader : IShader {
     const Model& model;
     explicit DepthShader(const Model& m) : model(m) {}
 
-    vec4 vertex(int iface, int nthvert) override;
+    vec4 vertex(const PassMatrices& pass, int iface, int nthvert) override;
     bool fragment(const vec3& bar, TGAColor& color) override;
 };
 
@@ -79,7 +79,7 @@ struct FlatShader : IShader {
     int       cur_face = 0;
 
     FlatShader(const Model& m, const Lighting& l) : model(m), light(l) {}
-    vec4 vertex(int iface, int nthvert) override;
+    vec4 vertex(const PassMatrices& pass, int iface, int nthvert) override;
     bool fragment(const vec3& bar, TGAColor& color) override;
 };
 
@@ -99,7 +99,7 @@ struct GouraudShader : IShader {
     int       cur_face = 0;
 
     GouraudShader(const Model& m, const Lighting& l) : model(m), light(l) {}
-    vec4 vertex(int iface, int nthvert) override;
+    vec4 vertex(const PassMatrices& pass, int iface, int nthvert) override;
     bool fragment(const vec3& bar, TGAColor& color) override;
 };
 
@@ -131,7 +131,7 @@ struct PhongShader : IShader {
     int       cur_face = 0;
 
     PhongShader(const Model& m, const Lighting& l) : model(m), light(l) {}
-    vec4 vertex(int iface, int nthvert) override;
+    vec4 vertex(const PassMatrices& pass, int iface, int nthvert) override;
     bool fragment(const vec3& bar, TGAColor& color) override;
 
 private:
@@ -159,6 +159,6 @@ struct DebugShader : IShader {
     int       cur_face = 0;
 
     DebugShader(const Model& m, const Kind k) : model(m), kind(k) {}
-    vec4 vertex(int iface, int nthvert) override;
+    vec4 vertex(const PassMatrices& pass, int iface, int nthvert) override;
     bool fragment(const vec3& bar, TGAColor& color) override;
 };

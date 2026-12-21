@@ -88,12 +88,12 @@ n_raw = (p1-p0) × (p2-p0)
 主变换链：
 
 ```text
-p_clip   = Projection × ModelView × p_world
+p_clip   = pass.projection × pass.view × p_world
 p_ndc    = p_clip / p_clip.w
 p_screen = Viewport × p_ndc
 ```
 
-项目已将模型变换烘焙到顶点，主渲染时 `ModelView` 主要承担观察变换。
+模型变换在准备阶段烘焙到顶点。主相机和光源各有一份 [PassMatrices](../Project1/pass_matrices.h)，分别保存观察、投影和视口矩阵。`pass.clip` 在透视除法前保留齐次 w。
 
 #### LookAt
 
@@ -196,7 +196,7 @@ attribute = Σ(q_i×attribute_i)
 `IShader` 提供：
 
 ```cpp
-virtual vec4 vertex(int iface, int nthvert) = 0;
+virtual vec4 vertex(const PassMatrices& pass, int iface, int nthvert) = 0;
 virtual bool fragment(const vec3& bar, TGAColor& color) = 0;
 ```
 

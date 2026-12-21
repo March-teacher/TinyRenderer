@@ -2,7 +2,7 @@
 
 一个用 C++20 编写的 CPU 软件光栅化渲染器，支持 OBJ / MTL、透视校正插值、Blinn-Phong、法线贴图、阴影与 SSAA。离线程序导出 PNG 或 TGA，Windows 预览器用 GDI 显示 CPU 生成的像素。渲染过程不依赖第三方渲染库。
 
-**着色优化 · `perf/shader-optimization`**　按三角形复用切线空间计算，保留镜像 UV 的方向，退化时回退到插值法线。增加材质测试和固定轨迹基准。
+**矩阵隔离 · `refactor/render-pipeline`**　主相机与光源各持一份 `PassMatrices`，通过参数传入着色器、实体和线框管线，增加双会话隔离测试。
 
 [构建与运行](#快速开始) · [窗口操作](#窗口预览) · [分支迭代](#架构与渲染迭代) · [仓库首页](https://github.com/March-teacher/TinyRenderer)
 
@@ -77,6 +77,7 @@
 |---:|---|---|---|---:|---|
 | 1 | 工程基础 | [`feature/engineering-foundation`](https://github.com/March-teacher/TinyRenderer/tree/feature/engineering-foundation) | Windows 命令行支持中文路径，统一 OBJ、MTL、TGA 和 PNG 文件访问。离线默认输出和帮助同步为 1920×1080。 | 7/7 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/viewer-controls...feature/engineering-foundation) |
 | 2 | 着色优化 | [`perf/shader-optimization`](https://github.com/March-teacher/TinyRenderer/tree/perf/shader-optimization) | 按三角形复用切线空间计算，保留镜像 UV 的方向，退化时回退到插值法线。增加材质测试和固定轨迹基准。 | 9/9 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/engineering-foundation...perf/shader-optimization) |
+| 3 | 矩阵隔离 | [`refactor/render-pipeline`](https://github.com/March-teacher/TinyRenderer/tree/refactor/render-pipeline) | 主相机与光源各持一份 `PassMatrices`，通过参数传入着色器、实体和线框管线，增加双会话隔离测试。 | 11/11 | [差异](https://github.com/March-teacher/TinyRenderer/compare/perf/shader-optimization...refactor/render-pipeline) |
 
 ### 预览器与交互
 
@@ -275,7 +276,7 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 
 分项时间均为毫秒。阴影包含光照参数准备和缓存检查或重建，主趟含相机设置、清屏和绘制，后处理含深度可视化和降采样。前三项合计为渲染耗时。显示单列统计补行、操作栏合成和 GDI 提交。按 `P` 或 `H` 只更新界面，不触发场景渲染。
 
-在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 9 项测试，无需打开交互窗口。
+在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 11 项测试，无需打开交互窗口。
 
 - `viewer.orbit_camera` 验证相机旋转、极点保护、缩放和通过真实投影矩阵得到的平移像素数。
 - `viewer.camera_input` 重放点按、长按、反向组合键、加速、自动环绕和手动接管，检查长帧位移上限。
@@ -284,6 +285,8 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 - `viewer.frame` 在 Windows 上用 GDI 内存位图检查行对齐、颜色、方向和留边。
 - `viewer.overlay` 用内存位图检查高 DPI 与紧凑布局的按钮命中、帮助遮挡和隐藏后的纯画面。
 - `renderer.context` 检查跨帧容量复用、清屏、阴影图失效及各视图与独立渲染的逐字节一致性。
+- `renderer.pass_matrices` 用已知坐标检验两种投影、视口、非法输入与相机和光源交错调用。
+- `renderer.sessions` 在同一只读场景上并行运行两个会话，逐字节对照串行生成的 256 帧颜色和附加深度结果。
 - `renderer.tangent_frame` 用已知方向和独立的矩阵求逆解检查切线标架，覆盖镜像、剪切、绕序、尺度变化与退化回退。
 - `renderer.phong_normals` 生成小型 OBJ、MTL 和 TGA，检查同一着色器切换材质、贴图空间、缺失 UV 和法线贴图开关时的光照结果。
 
@@ -434,14 +437,14 @@ renderer
 必须整体做的原因很实际：`african_head` 和它的眼球是两个独立 OBJ，
 如果各自归一化，眼球会被放大到和脑袋一样大。
 
-### 2. 观察变换 —— `our_gl.cpp: lookat()`
+### 2. 观察变换 —— `pass_matrices.cpp: lookat()`
 
 为相机建立一组标准正交基 `(x, y, z)`，其中 `z` 指向相机背后（约定相机沿 -z 看）。
 将相机基向量按列排列得到相机方向到世界方向的旋转矩阵 `R`。因为 `R` 是正交矩阵，
 其逆等于转置，所以把基向量按行排列就得到世界方向到相机方向的变换 `R⁻¹`，
 再与将 `eye` 移到原点的平移变换组合；对顶点而言，先平移，再变换到相机基底。
 
-### 3. 投影变换 —— `our_gl.cpp: perspective()`
+### 3. 投影变换 —— `pass_matrices.cpp: perspective()`
 
 ```
 | f/aspect   0            0                    0          |
@@ -579,7 +582,8 @@ Project1/
 ├── image_io.h/cpp  按后缀分发的图像保存；内含零依赖 PNG 编码器
 ├── texture.h/cpp   贴图采样：双线性插值、repeat 环绕、法线贴图解码、程序化棋盘格
 ├── model.h/cpp     OBJ/MTL 解析、三角化、法线生成、贴图发现、包围盒与变换
-├── our_gl.h/cpp    ★ 管线核心：变换矩阵、IShader 抽象、近平面裁剪、光栅化 + z-buffer
+├── pass_matrices.* 主相机和光源各自的观察、投影、视口矩阵
+├── our_gl.h/cpp    IShader 接口、近平面裁剪、光栅化与深度测试
 ├── shaders.h/cpp   ★ 各种着色器：Depth / Flat / Gouraud / Phong / Debug
 ├── scene.h/cpp     场景组装与渲染流程编排（阴影趟 → 主趟 → 降采样）
 ├── wireframe.cpp   线段齐次裁剪、屏幕投影与整数 Bresenham 画线
@@ -637,7 +641,7 @@ model       管理网格、材质与纹理资源
 |---|---|---|
 | 颜色过滤仍在 sRGB 数值上进行 | 双线性采样与 SSAA 的边缘混色不是严格线性的 | 后续可将纹理过滤和降采样也移入线性空间 |
 | 纹理无 mipmap | 远处高频贴图容易出现锯齿和摩尔纹 | 预生成 mip 链并选择合适层级 |
-| 单线程 | 大模型 + 高倍 SSAA 会比较慢 | 隔离矩阵状态，按屏幕横条分块并行，每线程一份着色器实例 |
+| 单线程 | 大模型 + 高倍 SSAA 会比较慢 | 按互不重叠的屏幕区域分块并行，每线程一份着色器实例 |
 | 只支持单个平行光 | 无法做多光源、点光源、聚光灯 | 光源列表 + 每个光源一张阴影图（点光源用立方体贴图） |
 | 不支持透明 / alpha 混合 | `african_head_eye_outer`（角膜）会渲染成不透明白球 | 按深度排序 + 混合，或改用 alpha test |
 | 凹多边形按扇形三角化 | 可能产生错误的三角形覆盖 | 导出前先三角化，或改用耳切法 |

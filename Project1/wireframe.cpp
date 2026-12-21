@@ -55,28 +55,26 @@ namespace {
         return a.w > 0 && b.w > 0;
     }
 
-    void draw_edge(vec4 a, vec4 b, TGAImage& image, TGAColor color) {
+    void draw_edge(const PassMatrices& pass, vec4 a, vec4 b, TGAImage& image, TGAColor color) {
         if (!clip_segment(a, b)) return;
-        const auto p = ViewportMatrix * (a / a.w);
-        const auto q = ViewportMatrix * (b / b.w);
+        const auto p = pass.viewport * (a / a.w);
+        const auto q = pass.viewport * (b / b.w);
         line(static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)),
              static_cast<int>(std::lround(q.x)), static_cast<int>(std::lround(q.y)), image, color);
     }
 }
 
 // 相机、清屏和降采样由 render_frame 统一处理，这里只向已有颜色图画边。
-void Scene::render_wireframe(TGAImage& image) const {
-    const auto to_clip = [](vec3 world) {
-        return ProjectionMatrix * (ModelView * embed<4>(world));
-    };
+void Scene::render_wireframe(const PassMatrices& pass, TGAImage& image) const {
     for (const Model& model : models_) {
         for (int f = 0; f < model.nfaces(); ++f) {
             vec4 p[3];
-            for (int v = 0; v < 3; ++v) p[v] = to_clip(model.vert(f, v));
+            for (int v = 0; v < 3; ++v) p[v] = pass.clip(model.vert(f, v));
             // 只画原有边的可见部分，避免在裁剪面上凭空连出一条边。
-            for (int v = 0; v < 3; ++v) draw_edge(p[v], p[(v + 1) % 3], image, red);
+            for (int v = 0; v < 3; ++v) draw_edge(pass, p[v], p[(v + 1) % 3], image, red);
         }
         for (int i = 0; i < model.nlines(); ++i)
-            draw_edge(to_clip(model.linevert(i, 0)), to_clip(model.linevert(i, 1)), image, yellow);
+            draw_edge(pass, pass.clip(model.linevert(i, 0)), pass.clip(model.linevert(i, 1)),
+                      image, yellow);
     }
 }

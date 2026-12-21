@@ -20,6 +20,7 @@ set(TINYRENDERER_LIB_SOURCES
     Project1/image_io.cpp
     Project1/model.cpp
     Project1/our_gl.cpp
+    Project1/pass_matrices.cpp
     Project1/scene.cpp
     Project1/shaders.cpp
     Project1/texture.cpp
@@ -33,6 +34,7 @@ set(TINYRENDERER_HEADERS
     Project1/model.h
     Project1/our_gl.h
     Project1/render_presets.h
+    Project1/pass_matrices.h
     Project1/scene.h
     Project1/shaders.h
     Project1/texture.h
@@ -98,6 +100,17 @@ if(BUILD_TESTING)
     add_executable(render_context_test tests/render_context_test.cpp)
     target_link_libraries(render_context_test PRIVATE tinyrenderer_lib)
     add_test(NAME renderer.context COMMAND render_context_test
+             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_executable(pass_matrices_test tests/pass_matrices_test.cpp)
+    target_link_libraries(pass_matrices_test PRIVATE tinyrenderer_lib)
+    add_test(NAME renderer.pass_matrices COMMAND pass_matrices_test)
+
+    # 只有隔离性测试需要启动工作线程。渲染库自身不保留线程或全局工作区。
+    find_package(Threads REQUIRED)
+    add_executable(render_sessions_test tests/render_sessions_test.cpp)
+    target_link_libraries(render_sessions_test PRIVATE tinyrenderer_lib Threads::Threads)
+    add_test(NAME renderer.sessions COMMAND render_sessions_test
              WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
     add_executable(tangent_frame_test tests/tangent_frame_test.cpp)

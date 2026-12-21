@@ -102,7 +102,7 @@ class RenderTarget {
 
 class IShader {
   <<interface>>
-  +vertex(iface, nthvert)* vec4
+  +vertex(pass, iface, nthvert)* vec4
   +fragment(bar, color)* bool
 }
 
@@ -166,13 +166,13 @@ direction TB
 
 class IShader {
   <<abstract>>
-  +vertex(int iface, int nthvert) vec4*
+  +vertex(pass, int iface, int nthvert) vec4*
   +fragment(vec3 bar, TGAColor color) bool*
 }
 
 class DepthShader {
   +const Model& model
-  +vertex(iface, nthvert) vec4
+  +vertex(pass, iface, nthvert) vec4
   +fragment(bar, color) bool
 }
 
@@ -182,7 +182,7 @@ class FlatShader {
   +mat3 varying_world
   +mat2x3 varying_uv
   +int cur_face
-  +vertex(iface, nthvert) vec4
+  +vertex(pass, iface, nthvert) vec4
   +fragment(bar, color) bool
 }
 
@@ -192,7 +192,7 @@ class GouraudShader {
   +vec3 varying_intensity
   +mat2x3 varying_uv
   +int cur_face
-  +vertex(iface, nthvert) vec4
+  +vertex(pass, iface, nthvert) vec4
   +fragment(bar, color) bool
 }
 
@@ -203,7 +203,7 @@ class PhongShader {
   +mat3 varying_world
   +mat2x3 varying_uv
   +int cur_face
-  +vertex(iface, nthvert) vec4
+  +vertex(pass, iface, nthvert) vec4
   +fragment(bar, color) bool
 }
 
@@ -213,7 +213,7 @@ class DebugShader {
   +mat3 varying_normal
   +mat2x3 varying_uv
   +int cur_face
-  +vertex(iface, nthvert) vec4
+  +vertex(pass, iface, nthvert) vec4
   +fragment(bar, color) bool
 }
 
@@ -611,17 +611,16 @@ MathFunctions ..> MatRC
 
 ## 6. 核心非成员函数与类的协作
 
-项目并非所有逻辑都封装在类中。`our_gl.cpp` 的自由函数构成固定功能管线：
+`pass_matrices.cpp` 构造每一趟的矩阵，`our_gl.cpp` 负责固定功能管线。
 
 ```mermaid
 flowchart LR
-  A[lookat] --> G[全局 ModelView]
-  B[perspective / orthographic] --> H[全局 ProjectionMatrix]
-  C[viewport] --> I[全局 ViewportMatrix]
-  G --> D[rasterize]
-  H --> D
-  I --> D
-  J[IShader.vertex] --> D
+  A[lookat] --> P[PassMatrices]
+  B[perspective / orthographic] --> P
+  C[viewport] --> P
+  P --> J[IShader.vertex]
+  J --> D[rasterize]
+  P --> D
   D --> E[近平面裁剪]
   E --> F[子三角形光栅化]
   F --> K[RenderTarget.depth]
@@ -642,7 +641,7 @@ flowchart LR
 | `depth_to_image()` | 将有效深度范围归一化为可视灰度图 |
 | `downsample()` | 对 SSAA 高分辨率颜色做盒式平均 |
 
-全局矩阵使教学代码简洁，但隐藏了状态依赖，不利于多相机、多线程和嵌套渲染。工程化版本可引入 `RenderContext`，将矩阵和其他固定状态作为显式对象传递。
+相机和光源分别传入 `const PassMatrices&`。两个会话可读取同一个准备好的场景，各自使用独立的 `RenderContext`。见[矩阵测试](../tests/pass_matrices_test.cpp)与[并发对照](../tests/render_sessions_test.cpp)。
 
 ## 7. 一次完整渲染的时序图
 
@@ -664,8 +663,8 @@ sequenceDiagram
   opt shadow enabled
     Scene->>Shadow: create depth/color buffers
     loop each model and face
-      Scene->>DS: vertex(face, vertex)
-      Scene->>Raster: rasterize(clip triangle, DS, Shadow, false)
+      Scene->>DS: vertex(pass, face, vertex)
+      Scene->>Raster: rasterize(pass, clip triangle, DS, Shadow, false)
       Raster->>DS: fragment(barycentric)
       Raster->>Shadow: depth/color write
     end
@@ -674,8 +673,8 @@ sequenceDiagram
   loop each model
     Scene->>PS: create shader(mode, model, lighting)
     loop each face
-      Scene->>PS: vertex(face, vertex) x3
-      Scene->>Raster: rasterize(clip triangle, PS, MainRT, cull)
+      Scene->>PS: vertex(pass, face, vertex) x3
+      Scene->>Raster: rasterize(pass, clip triangle, PS, MainRT, cull)
       Raster->>MainRT: depth test
       Raster->>PS: fragment(corrected barycentric)
       PS->>Model: texture/material queries

@@ -8,7 +8,7 @@
 // 这里的目标不是做一个通用数学库，而是让图形学概念能直接落到代码上：
 //   vec3 表示模型/世界/观察空间中的点或方向；
 //   vec4 表示裁剪空间中的齐次坐标；
-//   mat<4,4> 表示 ModelView / Projection / Viewport 等变换矩阵；
+//   mat<4,4> 表示 PassMatrices 的观察、投影和视口变换。
 //   mat<3,3> 常用于三个顶点的 varying 插值数据或切线空间标架。
 //
 // 注意：所有分量都用 double，代码更容易读，数值也更稳定；对这个教学渲染器来说，
@@ -213,7 +213,7 @@ template<int nrows, int ncols> vec<ncols> operator*(const vec<nrows>& lhs, const
 
 template<int nrows, int ncols> vec<nrows> operator*(const mat<nrows, ncols>& lhs, const vec<ncols>& rhs) {
     // 矩阵乘列向量：结果的第 i 个分量 = 第 i 行与向量做点积。
-    // ModelView * position、Projection * position 都走这条路径。
+    // pass.view * position、pass.projection * position 都走这条路径。
     vec<nrows> ret;
     for (int i = nrows; i--; ret[i] = lhs[i] * rhs);
     return ret;
@@ -221,7 +221,7 @@ template<int nrows, int ncols> vec<nrows> operator*(const mat<nrows, ncols>& lhs
 
 template<int R1, int C1, int C2>mat<R1, C2> operator*(const mat<R1, C1>& lhs, const mat<C1, C2>& rhs) {
     // 标准矩阵乘法：左矩阵的行 × 右矩阵的列。
-    // 组合变换时尤其重要，例如 Viewport * Projection * ModelView。
+    // 阴影查询使用组合变换 pass.viewport * pass.projection * pass.view。
     mat<R1, C2> result;
     for (int i = R1; i--; )
         for (int j = C2; j--; )
