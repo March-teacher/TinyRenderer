@@ -1,3 +1,4 @@
+#include "renderer.h"
 #include "scene.h"
 #include <algorithm>
 #include <cmath>
@@ -65,8 +66,8 @@ namespace {
 }
 
 // 相机、清屏和降采样由 render_frame 统一处理，这里只向已有颜色图画边。
-void Scene::render_wireframe(const PassMatrices& pass, TGAImage& image) const {
-    for (const Model& model : models_) {
+void Renderer::render_wireframe(const Scene& scene, const PassMatrices& pass, TGAImage& image) {
+    for (const Model& model : scene.models()) {
         for (int f = 0; f < model.nfaces(); ++f) {
             vec4 p[3];
             for (int v = 0; v < 3; ++v) p[v] = pass.clip(model.vert(f, v));

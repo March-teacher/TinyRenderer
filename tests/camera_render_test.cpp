@@ -1,10 +1,11 @@
 #include "OrbitCamera.h"
 #include "scene.h"
+#include "renderer.h"
 #include <algorithm>
 #include <iostream>
 
 int main() {
-    RenderOptions opt;
+    FrameRequest opt;
     opt.width = 161;
     opt.height = 119;
     opt.ssaa = 1;
@@ -14,15 +15,15 @@ int main() {
         std::cerr << "Cannot load camera test model\n";
         return 1;
     }
-    scene.prepare(opt);
-    const auto initial = scene.render(opt);
+    scene.prepare();
+    const auto initial = Renderer::render(scene, opt);
     OrbitCamera camera(opt.eye, opt.center, opt.fov);
 
     // 以本次进程直接渲染的首帧为基准。比较未压缩的 BGR 字节，排除编码器差异。
     auto matches_initial = [&] {
         opt.eye = camera.eye();
         opt.center = camera.center();
-        const auto frame = scene.render(opt);
+        const auto frame = Renderer::render(scene, opt);
         return std::ranges::equal(initial.pixels(), frame.pixels());
     };
     if (!matches_initial()) {

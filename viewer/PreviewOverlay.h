@@ -2,6 +2,7 @@
 #include "CameraInput.h"
 #include "PreviewFrame.h"
 #include "RenderDebug.h"
+#include "render_context.h"
 #include <string>
 #include <utility>
 #include <vector>

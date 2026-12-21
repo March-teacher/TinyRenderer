@@ -2,7 +2,7 @@
 
 #include "geometry.h"
 
-// 与 Scene::setup_camera 共用右手系和世界 +Y 上方向。输入单位是客户区像素，
+// 与 Renderer::camera_matrices 共用右手系和世界 +Y 上方向。输入单位是客户区像素，
 // 与窗口系统、内部渲染分辨率无关。初始视线不能和 +Y 平行。
 class OrbitCamera {
 public:

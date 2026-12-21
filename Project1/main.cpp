@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // main —— 离线渲染入口。解析命令行、准备场景、保存图像。
 // line1 到 line3 保留画线算法的推导过程。最终的整数 Bresenham 在 wireframe.cpp，
-// 命令行与预览窗口都通过 Scene::render 选择线框或实体管线。
+// 命令行与预览窗口都通过 Renderer::render 选择线框或实体管线。
 // ─────────────────────────────────────────────────────────────────────────────
 #include <cmath>
 #include <cwchar>
@@ -20,9 +20,7 @@
 
 #include "tgaimage.h"
 #include "geometry.h"
-#include "model.h"
-#include "our_gl.h"
-#include "shaders.h"
+#include "renderer.h"
 #include "scene.h"
 #include "image_io.h"
 #include "render_presets.h"
@@ -77,7 +75,7 @@ namespace {
     // 而我们已经把控制台切到 UTF-8，直接打印含中文路径的 argv[0] 会显示成乱码。
     void print_usage() {
         const char* exe = "renderer";
-        const RenderOptions defaults; // 帮助和实际渲染从同一处读取默认尺寸与采样倍率。
+        const FrameRequest defaults; // 帮助和实际渲染从同一处读取默认尺寸与采样倍率。
         std::cout <<
             "TinyRenderer —— 从零实现的软件光栅化渲染器\n"
             "\n"
@@ -159,7 +157,8 @@ static int renderer_main(int argc, char** argv) try {
     SetConsoleOutputCP(CP_UTF8);
 #endif
 
-    RenderOptions opt;
+    SceneBuildOptions build;
+    FrameRequest opt;
     std::string output = "output.png";
     std::string depth_output;
     std::vector<std::string> model_paths;
@@ -202,9 +201,9 @@ static int renderer_main(int argc, char** argv) try {
         else if (a == "--fov")     opt.fov     = std::atof(need_value(i, "--fov"));
         else if (a == "--ambient") opt.ambient = std::atof(need_value(i, "--ambient"));
         else if (a == "--no-shadow") opt.shadow = false;
-        else if (a == "--floor")     opt.floor  = true;
+        else if (a == "--floor")     build.floor  = true;
         else if (a == "--no-cull")   opt.cull   = false;
-        else if (a == "--no-fit")    opt.fit    = false;
+        else if (a == "--no-fit")    build.fit    = false;
         else if (!a.empty() && a[0] == '-') {
             std::cerr << "[错误] 未知选项: " << a << "（用 --help 查看用法）" << std::endl;
             return 1;
@@ -249,7 +248,7 @@ static int renderer_main(int argc, char** argv) try {
         return 1;
     }
 
-    scene.prepare(opt);
+    scene.prepare(build);
 
     // ── 渲染 ──────────────────────────────────────────────────────────────
     std::cerr << "正在渲染 " << opt.width << "x" << opt.height
@@ -258,7 +257,7 @@ static int renderer_main(int argc, char** argv) try {
     if (opt.mode == ShaderMode::Wire && opt.shadow)
         std::cerr << "[提示] 线框模式不参与光照，已忽略阴影设置" << std::endl;
     TGAImage depth_image;
-    const TGAImage result = scene.render(opt, depth_output.empty() ? nullptr : &depth_image);
+    const TGAImage result = Renderer::render(scene, opt, depth_output.empty() ? nullptr : &depth_image);
 
     // ── 写出 ──────────────────────────────────────────────────────────────
     if (!save_image(result, output)) {

@@ -79,6 +79,7 @@ template<> struct vec<2> {
 };
 
 template<> struct vec<3> {
+    bool operator==(const vec<3>&) const = default;
     double x = 0, y = 0, z = 0;
     double& operator[](const int i) { assert(i >= 0 && i < 3); return i ? (1 == i ? y : z) : x; }
     double  operator[](const int i) const { assert(i >= 0 && i < 3); return i ? (1 == i ? y : z) : x; }

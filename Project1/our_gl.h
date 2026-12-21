@@ -22,16 +22,15 @@
 //   NDC       裁剪空间除以 w 之后的结果，可见范围是 [-1,1]³
 //   屏幕空间  x,y 是像素坐标，z 是 [0,1] 的深度值
 // ─────────────────────────────────────────────────────────────────────────────
-#include <vector>
 #include "geometry.h"
 #include "pass_matrices.h"
-#include "tgaimage.h"
+#include "render_target.h"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 可编程着色器接口
 //
 // 与 GLSL 的对应关系：
-//   uniform —— 派生类的成员变量（整趟渲染不变，如光照方向、各种矩阵）
+//   uniform —— 整趟只读的数据，变换由 pass 传入，光照由具体着色器引用
 //   attribute —— 通过 (iface, nthvert) 从 Model 现取
 //   varying —— 派生类里按列存放三个顶点属性的小矩阵，由管线插值后交给 fragment
 // ─────────────────────────────────────────────────────────────────────────────
@@ -48,28 +47,6 @@ struct IShader {
     //（已做透视校正，三个分量之和为 1）。
     // 返回 false 表示丢弃该片元（不写颜色也不写深度）。
     virtual bool fragment(const vec3& bar, TGAColor& color) = 0;
-};
-
-// ─────────────────────────────────────────────────────────────────────────────
-// 渲染目标：颜色缓冲 + 深度缓冲
-//
-// 深度约定：值越小越靠近相机；初值为 +∞（kFarDepth）表示"什么都没画"。
-// ─────────────────────────────────────────────────────────────────────────────
-struct RenderTarget {
-    static constexpr double kFarDepth = 1e30;
-
-    TGAImage            color;
-    std::vector<double> depth;
-    int w = 0, h = 0;
-
-    RenderTarget() = default;
-    RenderTarget(int width, int height, TGAColor background = {});
-    // 主相机每帧清颜色和深度。光源只需要深度，不分配或写入颜色附件。
-    void reset(int width, int height, TGAColor background = {});
-    void reset_depth_only(int width, int height);
-
-    // 深度缓冲是否被写过（用于判断像素是背景还是几何体）
-    bool covered(int x, int y) const { return depth[static_cast<std::size_t>(x) + static_cast<std::size_t>(y) * w] < kFarDepth; }
 };
 
 // 光栅化一个三角形。clip 是三个顶点在 **裁剪空间** 的齐次坐标，

@@ -14,7 +14,7 @@ TinyRenderer 是一个参考 tinyrenderer 教学代码学习和扩展的 C++20 C
 
 ### 2 分钟展开版本
 
-> 项目分为资源、数学、管线、着色和场景编排几层。`model.cpp` 负责 OBJ/MTL 解析、多边形三角化、缺失法线生成与材质回退；`geometry.h` 提供向量、矩阵、齐次坐标、求逆和逆转置；`our_gl.cpp` 是核心管线，负责相机和投影矩阵、近平面裁剪、屏幕包围盒遍历、重心坐标、深度测试和透视校正；`shaders.cpp` 实现多种着色；`scene.cpp` 编排阴影趟、主渲染趟和 SSAA 降采样。
+> `Model` 读取 OBJ、MTL 和贴图。`Scene` 统一准备几何，命令行和预览器使用同一个 `Renderer`。观察、投影和视口变换按趟传递。`our_gl.cpp` 完成近平面裁剪、重心插值和深度测试，再由具体着色器计算颜色。连续预览用独立的 `RenderContext` 复用缓冲区及阴影图。
 >
 > 实现中比较关键的点有四个：裁剪新顶点携带相对原三角形的重心坐标，使裁剪器无需理解具体 varying；UV、法线等属性使用 `重心权重/w` 后重新归一化，避免透视纹理扭曲；法线使用逆转置变换，法线贴图通过 Darboux/TBN 标架转到世界空间；阴影使用光源视角深度图，并用斜率 bias 处理 shadow acne、3×3 PCF 软化边缘。
 
@@ -23,22 +23,26 @@ TinyRenderer 是一个参考 tinyrenderer 教学代码学习和扩展的 C++20 C
 | 模块 | 职责 | 面试关键词 |
 |---|---|---|
 | `geometry.h` | 定长向量/矩阵、点积、叉积、行列式、求逆、逆转置、齐次升降维 | 线性代数、模板 |
-| `model.h/.cpp` | OBJ/MTL、索引、三角化、法线生成、材质、AABB、模型变换 | 资源管线、健壮性 |
+| `model.h/.cpp` | 属性索引、法线生成、材质查询、包围盒、变换 | 几何与材质 |
 | `texture.h/.cpp` | TGA 贴图、repeat、双线性采样、法线解码、棋盘格 | 纹理过滤 |
-| `our_gl.h/.cpp` | View/Projection/Viewport、裁剪、光栅化、z-buffer、插值、降采样 | 管线核心 |
+| `pass_matrices.*` | 观察、投影、视口与裁剪坐标变换 | 逐趟状态 |
+| `our_gl.h/.cpp` | 裁剪、光栅化、z-buffer、插值、降采样 | 管线核心 |
 | `shaders.h/.cpp` | Depth、Flat、Gouraud、Phong、Normal/UV 调试着色 | 可编程管线 |
-| `scene.h/.cpp` | 多模型、场景归一化、地板、阴影趟、主趟 | Render Pass |
+| `scene.h/.cpp` | 多模型、场景归一化、地板、几何版本 | 场景管理 |
+| `renderer.*` | 阴影趟、主趟、线框、深度输出与降采样 | 绘制编排 |
+| `render_options.h` 和 `render_context.h` | 帧请求与可写缓冲区 | 生命周期、缓存 |
 | `tgaimage.*` | TGA 像素存储、RLE 读写 | 图像格式 |
 | `image_io.*` | PNG chunk、CRC-32、Adler-32、deflate stored block | 文件编码 |
-| `main.cpp` | 参数解析、Bresenham、线框模式、程序入口 | 工程化 |
+| `main.cpp` 与 `viewer/` | 命令行导出、Win32 交互预览 | 共同的渲染入口 |
+| `wireframe.cpp` | 六面线段裁剪与 Bresenham | 线框 |
 
 ```text
-main
- └─ Scene：决定渲染几趟、矩阵和输出尺寸
-     ├─ Model / Texture：提供几何、材质和纹理
-     └─ Shader：计算顶点输出和片元颜色
-         └─ our_gl：裁剪、插值、深度测试、光栅化
-             └─ geometry：底层数学
+CLI / Viewer
+ ├─ Scene.prepare(build)           组装场景时调用一次
+ └─ Renderer::render(scene, frame)  离线取得独立图像，预览额外传入工作区
+     ├─ prepare_shadow             需要时生成或复用配对的光源深度图和矩阵
+     ├─ draw_main_pass / render_wireframe
+     └─ post_process               深度可视化与 SSAA 降采样
 ```
 
 架构把“提交什么几何”“怎样生成片元”“片元是什么颜色”分开，与真实图形 API 的职责边界相似。
@@ -47,7 +51,7 @@ main
 
 ### 1. OBJ/MTL 加载
 
-`Model` 逐行读取 OBJ：`v` 为位置，`vt` 为 UV，`vn` 为法线，`f` 为面，`l` 为折线，`mtllib/usemtl` 负责材质绑定。
+`Model::Model` 逐行读取 OBJ：`v` 为位置，`vt` 为 UV，`vn` 为法线，`f` 为面，`l` 为折线，`mtllib/usemtl` 负责材质绑定。
 
 OBJ 索引是 1-based，并允许负数表示从数组末尾倒数。代码统一转成 0-based，缺失或非法属性用 `-1`。支持 `v/vt/vn`、`v//vn` 等形式。
 
@@ -88,12 +92,12 @@ n_raw = (p1-p0) × (p2-p0)
 主变换链：
 
 ```text
-p_clip   = pass.projection × pass.view × p_world
+p_clip   = pass.projection × (pass.view × p_world)
 p_ndc    = p_clip / p_clip.w
-p_screen = Viewport × p_ndc
+p_screen = pass.viewport × p_ndc
 ```
 
-模型变换在准备阶段烘焙到顶点。主相机和光源各有一份 [PassMatrices](../Project1/pass_matrices.h)，分别保存观察、投影和视口矩阵。`pass.clip` 在透视除法前保留齐次 w。
+模型变换已烘焙到顶点。每一趟的 `PassMatrices` 都独立保存观察、投影和视口矩阵，构造光源变换不会影响主相机。
 
 #### LookAt
 
@@ -193,7 +197,7 @@ attribute = Σ(q_i×attribute_i)
 
 ### 9. 可编程着色器接口
 
-`IShader` 提供：
+`IShader` 的顶点入口接收当前绘制的矩阵。主相机与阴影各自传入对应的 `pass`。
 
 ```cpp
 virtual vec4 vertex(const PassMatrices& pass, int iface, int nthvert) = 0;
@@ -352,7 +356,7 @@ TGA 支持 RLE。PNG 编码器手工完成 signature、IHDR/IDAT/IEND、CRC-32�
 
 1. `vec<n>`、`mat<r,c>` 使用非类型模板参数，在编译期确定维度；`vec<2/3/4>` 特化提供 x/y/z/w。
 2. 行列式使用递归模板，`dt<1>` 是递归终点；逆矩阵通过余子式/伴随矩阵实现，适合小矩阵教学，不适合大矩阵高性能计算。
-3. 阴影缓冲和多态着色器使用 `std::unique_ptr`，通过 RAII 明确生命周期；`Lighting::shadow_map` 是不拥有对象的观察指针。
+3. 工作区拥有阴影缓冲，`Lighting::shadow_map` 只借用它。具体着色器在模型绘制作用域内构造，材质直接持有贴图。
 4. 深度缓冲是一维连续数组，通过 `x+y*w` 索引，顺序扫描缓存局部性较好。
 5. 面属性索引使用多个并行 vector，类似 Structure of Arrays。
 6. 输入处理覆盖 OBJ 正负索引、缺省属性、缺失法线、零光向量、退化三角形、接近零的 w、相机 up 退化和地板 z-fighting。
@@ -473,9 +477,11 @@ SSAA 每子样本完整着色，能改善几何、纹理和 shader aliasing，�
 
 两个面深度极近，量化和浮点误差使它们交替通过测试。可增加间距、polygon offset、改善 near/far、提高精度或使用 reversed-Z。项目让地板略微下沉来避免重合。
 
-### 16. 为什么用 `unique_ptr`？
+### 16. 谁负责维护阴影图？
 
-它表达唯一所有权并用 RAII 自动释放。阴影缓冲和多态着色器都是作用域内独占对象。Lighting 中裸指针只是非拥有观察者，生命周期由 `Scene::render()` 保证。
+阴影图的内存由 `RenderContext` 持有，本帧 `Lighting` 只在绘制期间借用。改变主相机后仍可复用阴影图，几何版本、单位光向或阴影图边长变化时需要重建。
+
+`renderer.sessions` 在共享只读场景和独立工作区的前提下对照 256 帧并发结果。并发会话与单帧内分块绘制是两个独立的问题。
 
 ### 17. 虚函数影响性能吗？
 
@@ -491,13 +497,13 @@ SSAA 每子样本完整着色，能改善几何、纹理和 shader aliasing，�
 
 ### 20. 如果继续做，优先加什么？
 
-当前优先完善参数检查、加载失败提示与基础测试，再考虑 mipmap 和透明贴图裁切。已有光照前后的 sRGB 转换，后续可以完善过滤和降采样的线性空间处理。多线程和 PBR 属于进一步学习方向，不作为当前已实现能力。
+当前优先完善参数检查、加载失败提示与基础测试，再考虑 mipmap 和透明贴图裁切。已有光照前后的 sRGB 转换，后续可以完善过滤和降采样的线性空间处理。单帧并行和 PBR 属于进一步学习方向，不作为当前已实现能力。
 
 ## 十二、设计取舍与改进方向
 
 | 当前实现 | 原因 | 改进 |
 |---|---|---|
-| CPU 单线程 | 清晰易调试 | tile 多线程、SIMD |
+| 单帧内按序绘制 | 清晰易调试 | tile 多线程、SIMD |
 | 只显式裁近平面 | 先解决 w<=0 | 完整六平面齐次裁剪 |
 | 包围盒逐像素 | 简单 | 增量边函数、tile coarse test |
 | 每个三角形复用切线计算，片元按插值法线确定方向 | 保留镜像和剪切 UV 的梯度，无需新增顶点属性 | 可与离线切线及正交化方案比较 |
@@ -546,17 +552,17 @@ OBJ → World → View → Projection → Clip
 
 ## 十五、项目边界
 
-当前没有实现：GPU 实时窗口、完整六平面裁剪、MSAA/TAA、mipmap、全流程线性颜色过滤与 HDR、PBR/IBL、透明排序混合、骨骼动画、点光 cubemap shadow、凹多边形通用三角化、多线程/SIMD、完整 deflate 压缩。光照前后的 sRGB 转换已经实现。
+当前没有实现：GPU 实时窗口、完整六平面裁剪、MSAA/TAA、mipmap、全流程线性颜色过滤与 HDR、PBR/IBL、透明排序混合、骨骼动画、点光 cubemap shadow、凹多边形通用三角化、单帧多线程/SIMD、完整 deflate 压缩。光照前后的 sRGB 转换已经实现。
 
 面试中不要过度声称。更好的表达是：“当前为了突出主光栅化流程选择了 X，它会带来 Y 限制；继续迭代时会在 Z 模块使用 W 方案。”
 
 ## 十六、源码阅读顺序
 
 1. `main.cpp`：入口与命令行；
-2. `scene.h/.cpp`：一帧的 render pass；
+2. `scene.h`、`renderer.cpp` 和 `pass_matrices.h` 负责场景与每趟状态。
 3. `our_gl.h/.cpp`：裁剪、光栅化、深度与插值；
 4. `shaders.h/.cpp`：varying 与光照；
-5. `model.h/.cpp`：模型和材质来源；
+5. `model.h/.cpp` 负责模型加载、网格属性与材质查询。
 6. `texture.h/.cpp`：纹理过滤；
 7. `geometry.h`：底层数学；
 8. `image_io.cpp`、`tgaimage.cpp`：图像落盘。

@@ -1,4 +1,5 @@
 #include "scene.h"
+#include "renderer.h"
 #include <algorithm>
 #include <array>
 #include <barrier>
@@ -11,7 +12,7 @@ namespace {
     constexpr int steps = 32;
     constexpr int repeats = 4;
     struct Sample {
-        RenderOptions request;
+        FrameRequest request;
         TGAImage color, depth;
     };
 
@@ -20,12 +21,12 @@ namespace {
                a.bytespp() == b.bytespp() && std::ranges::equal(a.pixels(), b.pixels());
     }
 
-    RenderOptions make_request(int session, int i) {
+    FrameRequest make_request(int session, int i) {
         // 两个会话错开模式。一个重建阴影时，另一个可能正在绘制线框或计算主相机深度。
         constexpr ShaderMode modes[] = {ShaderMode::Phong, ShaderMode::Phong, ShaderMode::Flat,
                                         ShaderMode::Wire, ShaderMode::Normal, ShaderMode::Depth,
                                         ShaderMode::UV, ShaderMode::Gouraud};
-        RenderOptions opt;
+        FrameRequest opt;
         opt.width = (session ? 205 : 159) + 2 * (i / 8);
         opt.height = session ? 149 : 181;
         opt.ssaa = i % 3 ? 1 : 2;
@@ -43,7 +44,7 @@ namespace {
                 Sample& sample = tracks[s][i];
                 sample.request = make_request(s, i);
                 // 串行参考使用独立持有的结果，不能保存会被下一帧覆盖的借用引用。
-                sample.color = scene.render(sample.request, &sample.depth);
+                sample.color = Renderer::render(scene, sample.request, &sample.depth);
             }
         }
 
@@ -57,7 +58,7 @@ namespace {
                 for (int r = 0; r < repeats; ++r) {
                     for (const Sample& sample : tracks[s]) {
                         gate.arrive_and_wait();
-                        const auto& image = scene.render(sample.request, context, &depth);
+                        const auto& image = Renderer::render(scene, sample.request, context, &depth);
                         if (!same(image, sample.color) || !same(depth, sample.depth))
                             throw std::runtime_error("concurrent frame differs from serial reference");
                     }
@@ -82,7 +83,7 @@ int main() try {
     Scene scene;
     if (!scene.add_model("obj/african_head/african_head.obj"))
         throw std::runtime_error("head model missing");
-    scene.prepare(RenderOptions{});
+    scene.prepare();
     compare_sessions(scene);
     return 0;
 } catch (const std::exception& e) {

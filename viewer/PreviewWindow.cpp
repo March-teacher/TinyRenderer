@@ -1,6 +1,9 @@
 #include "PreviewWindow.h"
 #include "OrbitCamera.h"
 #include "PreviewOverlay.h"
+#include "PreviewRequest.h"
+#include "renderer.h"
+#include <optional>
 #include "image_io.h"
 #include <filesystem>
 #include <iomanip>
@@ -24,6 +27,7 @@ namespace {
         RenderDebug debug;
         RenderContext context;
         PreviewFrame frame;
+        std::optional<FrameRequest> displayed;
         CameraInput input;
         PreviewOverlay overlay;
         FrameRate rate;
@@ -443,11 +447,7 @@ namespace {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
 
-    bool same_point(const vec3& a, const vec3& b) {
-        return a.x == b.x && a.y == b.y && a.z == b.z;
-    }
-
-    void render_if_needed(HWND hwnd, WindowState& state, const Scene& scene, RenderOptions& opt) {
+    void render_if_needed(HWND hwnd, WindowState& state, const Scene& scene, const FrameRequest& defaults) {
         if (!state.dirty || state.resizing || IsIconic(hwnd)) return;
         RECT client{};
         GetClientRect(hwnd, &client);
@@ -457,26 +457,17 @@ namespace {
 
         // 拖动、滚动、按键和自动环绕共用低分辨率预览。停止后补一帧清晰图。
         const bool interacting = state.drag != Drag::None || state.scrolling || state.input.active();
-        const double limit = interacting ? 640.0 : 1600.0;
-        const double scale = std::min(1.0, limit / std::max(w, h));
-        opt.width = std::max(1L, std::lround(w * scale));
-        opt.height = std::max(1L, std::lround(h * scale));
+        const auto request = make_preview_request(defaults, state.debug.settings(), state.camera.eye(),
+                                                  state.camera.center(), w, h, interacting);
+        const auto change = compare_preview_request(state.displayed, request);
+        if (change == FrameChange::Reuse) return;
+        if (change == FrameChange::ResetStats) state.rate.reset();
 
-        // opt 的模式和相机仍对应上一帧。先比较，再写回，避免把新模式误判为缓存命中。
-        const RenderSettings settings = state.debug.settings();
-        const bool same_pass = settings == RenderSettings{opt.mode, opt.normal_map, opt.shadow} &&
-            opt.width == state.frame.width() && opt.height == state.frame.height();
-        if (same_pass &&
-            same_point(opt.eye, state.camera.eye()) && same_point(opt.center, state.camera.center()))
-            return;
-        if (!same_pass) state.rate.reset();
-        settings.apply(opt);
-        opt.eye = state.camera.eye();
-        opt.center = state.camera.center();
-        // 工作区里的图像原地更新。必须用引用接收，按值接收会复制整张图。
-        const auto& image = scene.render(opt, state.context);
+        // 借用工作区图像。等像素视图成功更新后，再把这份请求记为可复用的已显示帧。
+        const auto& image = Renderer::render(scene, request, state.context);
         const auto display_start = Clock::now();
         state.frame.set(image);
+        state.displayed = request;
         InvalidateRect(hwnd, nullptr, FALSE);
         UpdateWindow(hwnd); // 持续移动时及时显示本帧，避免 WM_PAINT 一直排在输入之后。
         // 显示计时包含行补齐和同步 GDI 提交，不含截图写盘、等待输入或显示器扫描。
@@ -492,7 +483,7 @@ namespace {
     }
 }
 
-int run_preview(const Scene& scene, RenderOptions options, const std::wstring& model_name) {
+int run_preview(const Scene& scene, const FrameRequest& options, const std::wstring& model_name) {
     // 让 GDI 在物理像素上绘制，避免 Windows 把低分辨率客户区整体放大。
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSW wc{};

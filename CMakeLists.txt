@@ -21,6 +21,7 @@ set(TINYRENDERER_LIB_SOURCES
     Project1/model.cpp
     Project1/our_gl.cpp
     Project1/pass_matrices.cpp
+    Project1/renderer.cpp
     Project1/scene.cpp
     Project1/shaders.cpp
     Project1/texture.cpp
@@ -33,8 +34,12 @@ set(TINYRENDERER_HEADERS
     Project1/image_io.h
     Project1/model.h
     Project1/our_gl.h
-    Project1/render_presets.h
     Project1/pass_matrices.h
+    Project1/render_context.h
+    Project1/render_options.h
+    Project1/render_presets.h
+    Project1/render_target.h
+    Project1/renderer.h
     Project1/scene.h
     Project1/shaders.h
     Project1/texture.h
@@ -91,6 +96,11 @@ if(BUILD_TESTING)
     add_test(NAME viewer.camera_render COMMAND camera_render_test
              WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
+    add_executable(preview_request_test tests/preview_request_test.cpp viewer/PreviewRequest.h)
+    target_include_directories(preview_request_test PRIVATE viewer)
+    target_link_libraries(preview_request_test PRIVATE tinyrenderer_lib)
+    add_test(NAME viewer.preview_request COMMAND preview_request_test)
+
     add_executable(render_debug_test tests/render_debug_test.cpp viewer/RenderDebug.h)
     target_include_directories(render_debug_test PRIVATE viewer)
     target_link_libraries(render_debug_test PRIVATE tinyrenderer_lib)
@@ -100,6 +110,11 @@ if(BUILD_TESTING)
     add_executable(render_context_test tests/render_context_test.cpp)
     target_link_libraries(render_context_test PRIVATE tinyrenderer_lib)
     add_test(NAME renderer.context COMMAND render_context_test
+             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_executable(renderer_test tests/renderer_test.cpp)
+    target_link_libraries(renderer_test PRIVATE tinyrenderer_lib)
+    add_test(NAME renderer.api COMMAND renderer_test
              WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
     add_executable(pass_matrices_test tests/pass_matrices_test.cpp)
@@ -142,6 +157,7 @@ if(WIN32)
     add_executable(viewer
         viewer/viewer_main.cpp
         viewer/PreviewFrame.h
+        viewer/PreviewRequest.h
         viewer/PreviewWindow.cpp
         viewer/PreviewWindow.h
         viewer/RenderDebug.h

@@ -1,23 +1,10 @@
 #pragma once
 
+#include "PreviewRequest.h"
 #include "scene.h"
 #include <chrono>
 #include <cstdint>
 #include <deque>
-
-// 同一姿态、同一尺寸下也可能切换着色。只比较会影响当前像素的选项。
-struct RenderSettings {
-    ShaderMode mode;
-    bool normal_map;
-    bool shadow;
-
-    bool operator==(const RenderSettings&) const = default;
-    void apply(RenderOptions& opt) const {
-        opt.mode = mode;
-        opt.normal_map = normal_map;
-        opt.shadow = shadow;
-    }
-};
 
 class RenderDebug {
     ShaderMode base_;
@@ -28,7 +15,7 @@ class RenderDebug {
     std::int64_t triangles_ = 0;
 
 public:
-    RenderDebug(const Scene& scene, const RenderOptions& opt)
+    RenderDebug(const Scene& scene, const FrameRequest& opt)
         : base_(opt.mode), mode_(opt.mode), normal_map_(opt.normal_map), shadow_(opt.shadow) {
         // 场景在 prepare 后固定。只在启动时统计输入面数和可用法线贴图。
         for (const auto& model : scene.models()) {

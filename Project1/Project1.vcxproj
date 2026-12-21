@@ -176,6 +176,7 @@
     <ClCompile Include="model.cpp" />
     <ClCompile Include="our_gl.cpp" />
     <ClCompile Include="pass_matrices.cpp" />
+    <ClCompile Include="renderer.cpp" />
     <ClCompile Include="scene.cpp" />
     <ClCompile Include="shaders.cpp" />
     <ClCompile Include="texture.cpp" />
@@ -188,6 +189,10 @@
     <ClInclude Include="model.h" />
     <ClInclude Include="our_gl.h" />
     <ClInclude Include="pass_matrices.h" />
+    <ClInclude Include="render_context.h" />
+    <ClInclude Include="render_options.h" />
+    <ClInclude Include="renderer.h" />
+    <ClInclude Include="render_target.h" />
     <ClInclude Include="scene.h" />
     <ClInclude Include="shaders.h" />
     <ClInclude Include="texture.h" />

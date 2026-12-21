@@ -1,4 +1,5 @@
 #include "scene.h"
+#include "renderer.h"
 #include "render_presets.h"
 #include <algorithm>
 #include <cmath>
@@ -44,7 +45,7 @@ namespace {
         std::vector<std::uint8_t> buffer;
     };
 
-    bool measure(const Scene& scene, const std::string& name, RenderOptions opt,
+    bool measure(const Scene& scene, const std::string& name, FrameRequest opt,
                  Case config, Mode mode, const fs::path& dir) {
         opt.width = config.width;
         opt.height = config.height;
@@ -69,7 +70,7 @@ namespace {
         for (int i = -2; i < samples; ++i) {
             opt.eye.x = 1 + i * 0.015;
             opt.eye.y = 0.55 + 0.4 * std::sin(0.25 * i);
-            const auto& frame = scene.render(opt, context);
+            const auto& frame = Renderer::render(scene, opt, context);
             if (i < 0) continue;
             if (opt.shadow && context.stats().shadow != ShadowStatus::Reused)
                 throw std::runtime_error("Expected a warm shadow cache");
@@ -118,7 +119,7 @@ int main(int argc, char** argv) try {
         Scene scene;
         if (!scene.add_model("obj/" + name + "/" + name + ".obj"))
             throw std::runtime_error("Run from the repository root with all three sample models");
-        RenderOptions opt;
+        FrameRequest opt;
         const bool mmd = name == "luotianyi";
         // OBJ 缺图时仍可加载。确认本次确实走到了计划测量的贴图路径。
         const Model& model = scene.models().front();
@@ -128,7 +129,7 @@ int main(int argc, char** argv) try {
         if (mapped != expect_map || (mapped && !model.normal_map_tangent_space()))
             throw std::runtime_error("Unexpected normal map setup for " + name);
         if (mmd) apply_mmd_preset(opt);
-        scene.prepare(opt);
+        scene.prepare();
         for (const Case config : {Case{640, 427, 1, false}, Case{321, 239, 2, true}, Case{960, 640, 1, false}}) {
             if (!measure(scene, name, opt, config, mode, dir)) matched = false;
             if (mmd) break; // 默认角色没有切线空间法线贴图，保留一组对照。

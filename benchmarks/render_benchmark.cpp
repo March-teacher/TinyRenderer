@@ -1,4 +1,5 @@
 #include "scene.h"
+#include "renderer.h"
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
@@ -19,7 +20,7 @@ namespace {
                   << " ms p95=" << times[p95] << " ms\n";
     }
 
-    void measure(const Scene& scene, RenderOptions opt) {
+    void measure(const Scene& scene, FrameRequest opt) {
         RenderContext persistent;
         std::vector<double> fresh_times, reused_times;
         const vec3 eye = opt.eye;
@@ -30,13 +31,13 @@ namespace {
             const TGAImage* frame = nullptr;
             const auto fresh = [&] {
                 const auto start = Clock::now();
-                reference = scene.render(opt);
+                reference = Renderer::render(scene, opt);
                 const double ms = Milliseconds(Clock::now() - start).count();
                 if (i >= 0) fresh_times.push_back(ms);
             };
             const auto reused = [&] {
                 const auto start = Clock::now();
-                frame = &scene.render(opt, persistent);
+                frame = &Renderer::render(scene, opt, persistent);
                 const double ms = Milliseconds(Clock::now() - start).count();
                 if (i >= 0) reused_times.push_back(ms);
             };
@@ -59,11 +60,11 @@ int main() try {
     Scene scene;
     if (!scene.add_model("obj/african_head/african_head.obj"))
         throw std::runtime_error("Run from the repository root");
-    RenderOptions opt;
+    FrameRequest opt;
     opt.width = 640;
     opt.height = 427;
     opt.ssaa = 1;
-    scene.prepare(opt);
+    scene.prepare();
     for (const bool shadow : {false, true}) {
         opt.shadow = shadow;
         measure(scene, opt);

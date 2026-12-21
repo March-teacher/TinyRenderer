@@ -38,6 +38,7 @@ struct TGAHeader {
 // 所以这里的数组名叫 bgra，访问时 c[0]=B、c[1]=G、c[2]=R、c[3]=A。
 // 着色器内部通常使用 RGB 的 vec3，写入 TGAColor 时要手动调换顺序。
 struct TGAColor {
+    bool operator==(const TGAColor&) const = default;
     std::uint8_t bgra[4] = { 0,0,0,0 };
 	std::uint8_t bytespp = 4;           // 每像素字节数，取值 1/3/4（灰度/RGB/RGBA）
     std::uint8_t& operator[](const int i) { return bgra[i]; }

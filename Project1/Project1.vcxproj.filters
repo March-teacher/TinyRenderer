@@ -33,6 +33,9 @@
     <ClCompile Include="pass_matrices.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="renderer.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="scene.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -63,6 +66,18 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="pass_matrices.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="render_context.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="render_options.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="renderer.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="render_target.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="scene.h">

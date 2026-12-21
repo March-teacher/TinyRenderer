@@ -68,7 +68,7 @@ $capture = Get-ChildItem -File .\captures\frame-*.png | Sort-Object LastWriteTim
 .\renderer.exe obj\african_head\african_head.obj obj\african_head\african_head_eye_inner.obj --floor --no-shadow -o output-no-shadow.png
 ```
 
-两张图片仅切换阴影设置。观察地板上的投影，并结合 `Scene::render()` 解释光源深度图和相机主渲染两次处理。
+两张图片仅切换阴影设置。观察地板上的投影，并结合 `Renderer::prepare_shadow()` 和 `Renderer::render_frame()` 解释光源深度图和相机主渲染两次处理。
 
 最后用调试视图说明排查方法：
 
@@ -86,7 +86,9 @@ UV 视图用于检查纹理坐标，法线视图用于观察方向，深度图�
 |---|---|
 | 按住方向键如何驱动相机？ | `CameraInput.h` 的 `down` 和 `tick`、`PreviewWindow.cpp` 的 `camera_timer` |
 | 为什么截图不含操作栏？ | `PreviewOverlay::paint` 只在显示时合成，`save_frame` 读取 `PreviewFrame::image()` |
-| 一次渲染如何组织？ | `scene.cpp` 的 `Scene::render()` |
+| 一次渲染如何组织？ | [renderer.cpp](../Project1/renderer.cpp) 的 `Renderer::render_frame` 依次选择阴影、主绘制和后处理 |
+| 转动主相机为何不会改写光源相机？ | [pass_matrices.h](../Project1/pass_matrices.h) 与 [render_sessions_test.cpp](../tests/render_sessions_test.cpp) 分别展示状态传递与并发验证 |
+| 哪些输入能复用同一帧？ | [PreviewRequest.h](../viewer/PreviewRequest.h) 比较固定场景的完整请求，只有相机移动时保留帧率样本 |
 | 如何判断三角形覆盖像素，如何处理遮挡？ | `our_gl.cpp` 的光栅化与深度测试 |
 | 为什么 UV 需要透视校正？ | `rasterize_sub_triangle()` 中的插值权重计算 |
 | 切换着色方式为什么不需要重写光栅化？ | `IShader` 接口及 `shaders.cpp` |
@@ -102,4 +104,4 @@ README 中的 `demo-luotianyi.png` 是本次整理时由当前源码生成的结
 
 键位以当前构建的 `viewer.exe --help` 为准。复测时记录代码版本、构建配置、模型列表、采样和相机参数。
 
-Windows 下 11 项 CTest 覆盖相机、键盘输入、显示、渲染视图、缓存、切线标架、材质切换、矩阵和双会话隔离。实际窗口消息和 F12 文件对照需单独验证。两条入口共用渲染核心，结果一致仍可能遗漏共同的着色错误。切线标架测试另用矩阵解作参考。工作区复用的性能采样见 [render_benchmark](../README.md#复测渲染性能)。
+Windows 下 13 项 CTest 覆盖相机、输入、显示、渲染视图、缓存、标架、材质、帧请求、矩阵隔离与接口兼容。实际窗口消息和 F12 文件对照需单独验证。两条入口共用渲染核心，结果一致仍可能遗漏共同的着色错误。切线标架测试另用矩阵解作参考。工作区复用的性能采样见 [render_benchmark](../README.md#复测渲染性能)。

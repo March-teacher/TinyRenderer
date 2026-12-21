@@ -1,162 +1,77 @@
 # TinyRenderer 详细类图与职责说明
 
-> 基于当前 `Project1/` 源码整理。本文使用 Mermaid，可在支持 Mermaid 的 Markdown 编辑器中直接渲染。
+> 基于 `Project1/` 和 `viewer/` 的当前版本整理，参见 [最小调用示例](../README.md#在代码中渲染一帧)。本文使用 Mermaid，可在支持 Mermaid 的 Markdown 编辑器中直接渲染。
 
 ## 1. 总体结构类图
 
 ```mermaid
 classDiagram
 direction LR
-
 class Scene {
   -vector~Model~ models_
-  +add_model(path, force_checker) bool
-  +models() const vector~Model~
-  +empty() const bool
-  +bbox(vmin, vmax) void
-  +fit_to_unit_cube() void
-  +add_floor() void
-  +prepare(opt) void
-  +setup_camera(opt, w, h) void
-  +render(opt, depth_out) TGAImage
+  +add_model(path, checker) bool
+  +prepare(build)
+  +models()
+  +geometry_version()
+  +bbox(lo, hi)
 }
-
-class RenderOptions {
+class Renderer {
+  +render(scene, request)
+  +render(scene, request, context)
+  +camera_matrices(request, w, h) PassMatrices
+  -render_frame()
+  -prepare_shadow()
+  -render_wireframe()
+  -post_process()
+}
+class FrameRequest {
+  +ShaderMode mode
   +int width
   +int height
   +int ssaa
-  +ShaderMode mode
   +vec3 eye
-  +vec3 center
-  +vec3 up
-  +double fov
   +vec3 light_dir
-  +double ambient
-  +bool normal_map
-  +bool spec
-  +double shininess
-  +bool shadow
-  +bool floor
-  +bool cull
-  +bool fit
-  +TGAColor background
 }
-
-class Model {
-  -vector~vec3~ verts
-  -vector~vec2~ tex_coords
-  -vector~vec3~ normals
-  -vector~int~ face_vrt
-  -vector~int~ face_tex
-  -vector~int~ face_nrm
-  -vector~int~ face_mtl
-  -vector~int~ line_vrt
-  -vector~Material~ materials
-  -Texture map_diffuse
-  -Texture map_normal
-  -Texture map_spec
-  -bool normal_map_is_tangent
-  -string model_name
-  -bool ok
-  +make_background(center, half_size, squares)$ Model
-  +vert(...) vec3
-  +uv(...) vec2
-  +normal(...) vec3
-  +face_normal(iface) vec3
-  +diffuse(iface, uv) vec3
-  +specular(iface, uv) double
-  +shininess(iface) double
-  +sample_normal_map(iface, uv) vec3
-  +bbox(vmin, vmax) void
-  +transform(M) void
+class PassMatrices {
+  +mat4 view
+  +mat4 projection
+  +mat4 viewport
+  +clip(world) vec4
 }
-
-class Material {
-  +string name
-  +vec3 Kd
-  +vec3 Ks
-  +double Ns
-  +Texture map_Kd
-  +Texture map_Ks
-  +Texture map_bump
+class RenderContext {
+  -RenderTarget main_
+  -ShadowCache shadow_
+  -TGAImage resolved_
+  -TGAImage depth_rgb_
+  +stats() RenderStats
 }
-
-class Texture {
-  -TGAImage image
-  -bool loaded
-  +load(filename) bool
-  +make_checker(resolution, squares, a, b) void
-  +valid() const bool
-  +sample(uv) vec3
-  +sample_gray(uv) double
-  +sample_normal(uv) vec3
-}
-
-class RenderTarget {
-  +TGAImage color
-  +vector~double~ depth
-  +int w
-  +int h
-  +double kFarDepth$
-}
-
-class IShader {
-  <<interface>>
-  +vertex(pass, iface, nthvert)* vec4
-  +fragment(bar, color)* bool
-}
-
-class Lighting {
-  +vec3 light_dir
-  +vec3 light_color
-  +double ambient
-  +vec3 eye
-  +bool use_normal_map
-  +bool use_spec
-  +double shininess_override
-  +RenderTarget* shadow_map
-  +mat4 shadow_matrix
-  +double shadow_bias
-  +double shadow_darkness
-}
-
-class TGAImage {
-  -vector~uint8_t~ data
-  -int w
-  -int h
-  -int bpp
-  +read_tga_file(filename) bool
-  +write_tga_file(filename, vflip, rle) bool
-  +get(x, y) TGAColor
-  +set(x, y, color) void
-  +flip_horizontally() void
-  +flip_vertically() void
-}
-
-Scene *-- Model : owns many
-Scene ..> RenderOptions : configures with
-Scene ..> RenderTarget : creates passes
-Scene ..> IShader : creates and invokes
-Model *-- Material : owns
-Model *-- Texture : owns fallback maps
-Material *-- Texture : owns material maps
-Texture *-- TGAImage : stores pixels
-RenderTarget *-- TGAImage : color buffer
-Lighting --> RenderTarget : observes shadow map
-IShader ..> Model : reads geometry/material
-IShader ..> Lighting : reads uniforms
-IShader ..> RenderTarget : writes through rasterizer
+CLI ..> Scene
+Viewer ..> Scene
+CLI ..> Renderer
+Viewer ..> Renderer
+Viewer *-- RenderContext
+Scene *-- "0..*" Model
+Scene ..> SceneBuildOptions
+Model *-- "0..*" Material
+Material *-- Texture
+Renderer ..> Scene : reads
+Renderer ..> FrameRequest : reads
+Renderer ..> RenderContext : writes
+Renderer ..> PassMatrices : creates per pass
+Renderer ..> IShader
+IShader ..> PassMatrices
+RenderContext *-- RenderTarget
+RenderContext *-- ShadowCache
+ShadowCache *-- RenderTarget
 ```
 
 ### 总体关系解读
 
-- `Scene` 是最高层编排者，拥有多个 `Model`，但不负责单个像素如何产生。
-- `Model` 是几何与材质的数据源，内部拥有模型级 `Texture` 和多个 `Material`。
-- `Material` 进一步拥有漫反射、高光和法线贴图。
-- `Texture` 使用 `TGAImage` 保存像素，并提供采样语义。
-- `IShader` 是渲染器和具体着色算法之间的接口。
-- `RenderTarget` 聚合颜色缓冲和深度缓冲，是每个 Render Pass 的输出目标。
-- `Lighting` 不拥有阴影图，只通过 `RenderTarget*` 在主渲染趟中观察阴影深度。
+场景只在组装时发生变化。`Scene::prepare` 统一缩放，再按需创建地板。`Renderer` 接收只读场景和本帧参数，在工作区上完成绘制。CLI 可以按值取得图像，预览器持有工作区并借用输出。图中 CLI、Viewer 表示应用入口，未额外定义同名类。
+
+`PassMatrices` 的生命周期是一趟绘制。`FrameRequest` 描述一帧，`RenderContext` 跨多帧复用，`Scene` 可被多个独立会话同时读取。这里按数据寿命划分职责，方便判断一项新状态应该存放在哪里。
+
+`scene.h` 保留旧式 `Scene::render` 声明，定义在 `renderer.cpp` 末尾，两个重载都只转发参数。业务代码直接调用 `Renderer::render`。
 
 ## 2. 着色器继承体系
 
@@ -166,7 +81,7 @@ direction TB
 
 class IShader {
   <<abstract>>
-  +vertex(pass, int iface, int nthvert) vec4*
+  +vertex(PassMatrices pass, int iface, int nthvert) vec4*
   +fragment(vec3 bar, TGAColor color) bool*
 }
 
@@ -203,8 +118,20 @@ class PhongShader {
   +mat3 varying_world
   +mat2x3 varying_uv
   +int cur_face
+  -bool face_dirty_
+  -NormalMapView normal_map_
+  -TangentFrame frame_
   +vertex(pass, iface, nthvert) vec4
   +fragment(bar, color) bool
+}
+
+class TangentFrame {
+  -vec3 u_edge_
+  -vec3 v_edge_
+  -vec3 face_normal_
+  +prepare(world, uv) TangentFrame
+  +to_world(n, sample) vec3
+  +valid() bool
 }
 
 class DebugShader {
@@ -236,45 +163,40 @@ GouraudShader --> Model
 GouraudShader --> Lighting
 PhongShader --> Model
 PhongShader --> Lighting
+IShader ..> PassMatrices
+PhongShader *-- TangentFrame
 DebugShader --> Model
 ```
 
 ### 各着色器职责
 
 #### `IShader`
-
-渲染器的扩展接口。`vertex()` 返回裁剪空间位置，`fragment()` 根据透视校正后的原三角形重心坐标生成颜色。光栅化器不关心具体光照模型。
+渲染器的扩展接口。`vertex(pass, iface, nthvert)` 按只读引用接收本趟矩阵并返回裁剪空间位置，`fragment()` 根据透视校正后的原三角形重心坐标生成颜色。光栅化器不关心具体光照模型。
 
 #### `DepthShader`
-
-阴影图第一趟专用。顶点阶段只做世界坐标到裁剪空间的变换；片元阶段返回固定白色，真正需要的是 `RenderTarget.depth`。它刻意不计算纹理和光照。
+阴影趟与相机深度视图共用。顶点调用 `pass.clip`，片元返回白色占位。光源目标只写深度，主相机的深度视图在后处理时转为灰度。
 
 #### `FlatShader`
-
-保存三角形三个世界坐标与 UV。片元阶段用两条边叉乘得到统一面法线，因此同一个三角形内光照一致，能清楚观察网格棱面。
+保存三角形三个世界坐标与 UV。片元阶段用两条边叉乘得到统一面法线，因此同一个三角形内几何法线一致，能清楚观察网格棱面；纹理颜色仍可能逐片元变化；当前 FlatShader 没有阴影查询。
 
 #### `GouraudShader`
-
-顶点阶段计算三个顶点的 Lambert 光强，片元阶段插值光强与 UV，再采样颜色并合成输出。当前实现不计算高光；一般的 Gouraud 高光实现也可能因顶点采样不足而漏掉三角形内部的窄高光。
+顶点阶段计算三个顶点的 Lambert 光强，片元阶段只插值光强与 UV。优点是片元计算少；当前实现只计算 Lambert 漫反射，没有实现 Gouraud 顶点高光；一般 Gouraud 模型即使加入顶点高光，也可能漏掉三角形内部的窄高光。
 
 #### `PhongShader`
-
 主力着色器。顶点阶段写入世界坐标、法线和 UV；片元阶段依次完成：
 
 1. varying 插值；
 2. 法线重新归一化；
-3. 可选法线贴图与 TBN 变换；
+3. 当前面首次需要贴图时选择资源与空间。只有切线空间路径才准备标架常量，逐片元用插值法线完成方向变换。
 4. Lambert 漫反射；
 5. Blinn-Phong 高光；
 6. 阴影查询和 PCF；
-7. 在线性空间合成环境光、漫反射与高光，再编码为 sRGB 输出。漫反射颜色在进入光照计算前解码为线性值。
+7. 环境光、漫反射与高光合成。
 
 #### `DebugShader`
-
 把内部数据映射成颜色，支持 Normal 和 UV 两类视图。它不是最终视觉效果，而是定位法线翻转、UV 接缝、插值异常等问题的可视化诊断工具。
 
 ### Varying 的存放方式
-
 每个着色器对象一次处理一个三角形，三个顶点属性按矩阵的列存放：
 
 ```text
@@ -301,8 +223,6 @@ class Model {
   -Texture map_diffuse
   -Texture map_normal
   -Texture map_spec
-  -load_material_lib(path, base_dir) void
-  -discover_textures_by_convention(path) void
   -generate_smooth_normals() void
   +Model(filename, force_checker)
   +make_background(...)$ Model
@@ -318,7 +238,8 @@ class Model {
   +specular(...) double
   +spec_color(...) vec3
   +shininess(...) double
-  +has_normal_map(...) bool
+  +normal_map(iface) NormalMapView
+  +has_normal_map(iface) bool
   +sample_normal_map(...) vec3
   +bbox(...) void
   +transform(M) void
@@ -362,33 +283,19 @@ class TGAColor {
 }
 
 Model *-- "0..*" Material
-Model *-- "3" Texture : convention maps
-Material *-- "3" Texture : MTL maps
+Model *-- "0..3" Texture : convention maps
+Material *-- "0..3" Texture : MTL maps
 Texture *-- "1" TGAImage
 TGAImage *-- "0..*" TGAColor : logical pixels
 ```
 
-### `Model` 的详细职责
+### `Model`
 
-`Model` 同时承担资源加载结果和着色阶段数据接口两种职责：
-
-- 解析 OBJ 的位置、UV、法线、面和折线；
-- 将 OBJ 的 1-based/负数索引转换为内部 0-based 索引；
-- 支持 `v/vt/vn`、`v//vn` 和属性缺失；
-- 将任意凸多边形用三角扇拆成三角形；
-- 解析 `mtllib` 和 `usemtl`，记录逐面材质下标；
-- 无法线时生成面积加权平滑法线；
-- 按 `_diffuse.tga`、`_nm_tangent.tga`、`_nm.tga`、`_spec.tga` 约定发现贴图；
-- 对外提供按“面序号 + 面内顶点序号”的统一属性访问；
-- 根据“材质贴图 → 模型级贴图 → 材质常量”回退；
-- 计算 AABB；
-- 对顶点应用普通齐次变换，对法线应用逆转置变换；
-- 程序化构造接收阴影的棋盘格地板。
+`Model(path)` 读入 OBJ、材质与贴图，转换负数索引并按扇形拆分凸多边形。没有法线时按面积加权生成平滑法线。当前解析器基于 OBJ 所在目录解析纹理路径，模型和材质直接持有贴图数据。
 
 `face_vrt`、`face_tex`、`face_nrm` 是并行数组。OBJ 中同一个位置可在不同面引用不同 UV 或法线，所以三类索引不能假定相同。
 
 ### `Material` 的详细职责
-
 `Material` 是 MTL 中一个 `newmtl` 块的内存表示：
 
 - `Kd`：漫反射基色；
@@ -396,12 +303,11 @@ TGAImage *-- "0..*" TGAColor : logical pixels
 - `Ns`：高光指数；
 - `map_Kd`：漫反射贴图；
 - `map_Ks`：高光强度贴图；
-- `map_bump`：项目按法线贴图解释的 bump/normal 资源。
+- `map_bump` 按切线空间法线贴图解释。`Model::normal_map` 返回当前面借用的贴图和空间标志，无需复制纹理。
 
 它本身没有采样策略，采样与回退由 `Model` 统一对着色器提供。
 
 ### `Texture` 的详细职责
-
 `Texture` 是图像像素与“纹理语义”之间的适配层：
 
 - 负责加载 TGA；
@@ -413,7 +319,6 @@ TGAImage *-- "0..*" TGAColor : logical pixels
 - 可生成程序化棋盘格。
 
 ### `TGAImage` 与 `TGAColor`
-
 `TGAImage` 是底层像素容器，内部按连续字节保存图像。它负责 TGA 格式、RLE 和翻转，不理解 UV、法线或材质。`TGAColor` 以 BGRA 顺序保存最多四个通道；着色器输出 RGB 时要注意与内部 BGR 顺序转换。
 
 ## 4. 场景与渲染目标类图
@@ -421,108 +326,38 @@ TGAImage *-- "0..*" TGAColor : logical pixels
 ```mermaid
 classDiagram
 direction TB
-
-class Scene {
-  -vector~Model~ models_
-  +add_model(path, checker) bool
-  +bbox(vmin, vmax) void
-  +fit_to_unit_cube() void
-  +add_floor() void
-  +prepare(options) void
-  +setup_camera(options, w, h) void
-  +render(options, depth_out) TGAImage
-}
-
-class RenderOptions {
-  <<configuration>>
-  +Output settings
-  +Camera settings
-  +Lighting settings
-  +Feature switches
-}
-
-class Lighting {
-  <<shader uniforms>>
-  +Direct light settings
-  +View position
-  +Material feature switches
-  +Shadow map and matrix
-}
-
-class RenderTarget {
-  <<framebuffer>>
-  +TGAImage color
-  +vector~double~ depth
-  +int w
-  +int h
-}
-
-class Model
-class IShader
-class DepthShader
-class PhongShader
-
-Scene *-- Model
-Scene ..> RenderOptions
-Scene ..> Lighting : builds per frame
-Scene ..> RenderTarget : creates shadow/main targets
-Scene ..> DepthShader : shadow pass
-Scene ..> IShader : main pass factory
-IShader <|-- DepthShader
-IShader <|-- PhongShader
-Lighting --> RenderTarget : shadow_map
+Scene ..> SceneBuildOptions : prepare
+Renderer ..> Scene : const
+Renderer ..> FrameRequest : const
+Renderer ..> RenderContext : exclusive
+Renderer ..> Lighting : local
+Renderer ..> PassMatrices : local
+RenderOptions --|> FrameRequest
+RenderOptions --|> SceneBuildOptions
+RenderContext *-- RenderStats
+RenderContext *-- RenderTarget : main
+RenderContext *-- ShadowCache
+ShadowCache *-- RenderTarget : depth only
+ShadowCache o-- SceneGeometryVersion
+Scene o-- SceneGeometryVersion
+Lighting --> RenderTarget : borrows shadow_map
+RenderTarget *-- TGAImage : color
 ```
 
-### `RenderOptions`
+### 两类参数
 
-这是应用层输入配置，基本与命令行参数一一对应，分为：
+| 输入 | 举例 | 变更结果 |
+|---|---|---|
+| `SceneBuildOptions` | `fit`、`floor` | 统一变换顶点、添加地板，更新几何版本 |
+| `FrameRequest` | 尺寸、SSAA、视图、相机、光照、背景 | 决定本帧输出，不改写场景 |
+| 兼容类型 `RenderOptions` | 继承上述两组字段 | 原有 `opt.fit` 和 `opt.width` 写法仍然有效 |
 
-- 输出：宽、高、SSAA；
-- 着色：ShaderMode、法线贴图、高光、shininess 覆盖；
-- 相机：eye、center、up、FOV；
-- 光照：方向、环境光；
-- 场景开关：阴影、地板、背面剔除、自动归一化；
-- 背景色。
+### 数据由谁持有
 
-它描述“用户想要什么”，不包含运行时生成的阴影图。
-
-### `Lighting`
-
-这是传给着色器的运行时 uniform 集合。除光照参数外，还包含：
-
-- 当前相机世界坐标，用于视线和高光；
-- 是否启用法线贴图/高光；
-- 阴影深度缓冲观察指针；
-- 世界坐标到阴影图屏幕空间的矩阵；
-- bias 和阴影暗度。
-
-它描述“当前 Render Pass 已准备好的光照状态”。
-
-### `RenderTarget`
-
-颜色缓冲与深度缓冲的聚合：
-
-- `color`：最终或中间颜色；
-- `depth`：一维连续深度数组；
-- `w/h`：缓冲尺寸；
-- `kFarDepth`：无穷远初值。
-
-阴影趟和主趟都使用同一个类型，只是阴影趟主要消费 depth，主趟同时消费 color 和 depth。
-
-### `Scene`
-
-`Scene` 是 Facade/Orchestrator：
-
-1. 加载并拥有模型；
-2. 计算场景级 AABB；
-3. 统一归一化所有模型；
-4. 可选生成地板；
-5. 配置主相机；
-6. 从光源视角执行阴影 Pass；
-7. 保存 shadow matrix，并构造 Lighting；
-8. 根据 ShaderMode 创建具体着色器；
-9. 执行主渲染 Pass；
-10. 输出深度可视化并完成 SSAA 降采样。
+- `RenderTarget` 将颜色和深度与尺寸放在一起，`reset` 清空两者，`reset_depth_only` 只为光源保留深度。线框路径只更新主颜色图。
+- `RenderContext` 另外保存降采样图、可选深度图暂存和最近一帧 CPU 分项计时。不可复制，同一时刻只能有一个写入者。
+- `Lighting` 是帧内局部数据。`shadow_map` 临时指向缓存目标，`shadow_matrix` 同时取自同一份缓存。
+- `SceneGeometryVersion` 只有身份意义。复制场景时几何尚相同，副本可以命中原缓存。某一副本变化后单独换标记，旧缓存仍可被另一副本识别。
 
 ## 5. 数学基础类型类图
 
@@ -611,84 +446,69 @@ MathFunctions ..> MatRC
 
 ## 6. 核心非成员函数与类的协作
 
-`pass_matrices.cpp` 构造每一趟的矩阵，`our_gl.cpp` 负责固定功能管线。
-
 ```mermaid
-flowchart LR
-  A[lookat] --> P[PassMatrices]
-  B[perspective / orthographic] --> P
-  C[viewport] --> P
-  P --> J[IShader.vertex]
-  J --> D[rasterize]
-  P --> D
-  D --> E[近平面裁剪]
-  E --> F[子三角形光栅化]
-  F --> K[RenderTarget.depth]
-  F --> L[IShader.fragment]
-  L --> M[RenderTarget.color]
-  M --> N[downsample]
-  K --> O[depth_to_image]
+flowchart TD
+  A["lookat + perspective + viewport"] --> C["主相机 PassMatrices"]
+  B["lookat + orthographic + viewport"] --> L["光源 PassMatrices"]
+  L --> D["DepthShader.vertex"]
+  C --> E["主趟 shader.vertex"]
+  C --> W["线框 draw_edge"]
+  D --> R["rasterize 用各自的 pass.viewport"]
+  E --> R
+  R --> T["裁剪和透视校正插值"]
+  T --> F["深度测试和 fragment"]
+  W --> P["主颜色图"]
+  F --> P
+  F --> S["光源深度图"]
+  S -.-> Q["主趟 Phong 阴影查询"]
 ```
 
-| 函数 | 责任 |
-|---|---|
-| `lookat()` | 生成世界到观察空间矩阵 |
-| `perspective()` | 生成主相机透视投影矩阵 |
-| `orthographic()` | 生成平行光阴影正交投影矩阵 |
-| `viewport()` | NDC 映射到像素和 `[0,1]` 深度 |
-| `rasterize()` | 近平面裁剪、透视除法、子三角形拆分 |
-| `rasterize_sub_triangle()` | 包围盒、重心坐标、深度测试、透视校正、调用 fragment |
-| `depth_to_image()` | 将有效深度范围归一化为可视灰度图 |
-| `downsample()` | 对 SSAA 高分辨率颜色做盒式平均 |
+`pass_matrices.cpp` 中的四个构造函数返回矩阵值。`PassMatrices::clip` 计算 `projection * (view * embed<4>(world, 1.0))`。同一趟采用同一套变换，裁剪后才除以 w，视口把 NDC 转为像素。
 
-相机和光源分别传入 `const PassMatrices&`。两个会话可读取同一个准备好的场景，各自使用独立的 `RenderContext`。见[矩阵测试](../tests/pass_matrices_test.cpp)与[并发对照](../tests/render_sessions_test.cpp)。
+`renderer.cpp` 中的 `draw_model` 把同一份矩阵传给 `vertex` 和 `rasterize`。实体路径在 `our_gl.cpp` 裁剪近平面，线框路径在 `wireframe.cpp` 裁剪六个面。光源深度只由主趟 Phong 片元查询。
 
 ## 7. 一次完整渲染的时序图
 
 ```mermaid
 sequenceDiagram
-  participant Main as main()
-  participant Scene
-  participant Model
-  participant Shadow as Shadow RenderTarget
-  participant DS as DepthShader
-  participant MainRT as Main RenderTarget
-  participant PS as Concrete Shader
-  participant Raster as rasterize()
-
-  Main->>Scene: add_model(path)
-  Scene->>Model: construct and parse OBJ/MTL
-  Main->>Scene: prepare(options)
-  Scene->>Model: transform(shared scene-fit matrix)
-  opt shadow enabled
-    Scene->>Shadow: create depth/color buffers
-    loop each model and face
-      Scene->>DS: vertex(pass, face, vertex)
-      Scene->>Raster: rasterize(pass, clip triangle, DS, Shadow, false)
-      Raster->>DS: fragment(barycentric)
-      Raster->>Shadow: depth/color write
+    participant App as CLI / Viewer
+    participant S as Scene
+    participant M as Model
+    participant R as Renderer
+    participant C as RenderContext
+    participant G as 着色器和光栅化器
+    App->>S: add_model(path)
+    S->>M: Model(path)
+    M-->>S: 几何和材质
+    App->>S: prepare(build)
+    loop 请求发生变化
+        App->>R: render(scene, request, context)
+        R->>R: 校验尺寸，构造主相机矩阵和光照
+        opt Phong 开启阴影
+            R->>C: 比较几何版本、单位光向和边长
+            opt 未命中
+                R->>G: 光源矩阵，DepthShader，关闭剔除
+                G-->>C: 写光源深度
+                R->>C: 发布有效版本
+            end
+            C-->>R: 光源矩阵和深度目标
+        end
+        alt 线框
+            R->>R: render_wireframe
+        else 实体
+            R->>G: 主相机矩阵，按模型选择着色器
+            G-->>C: 写主颜色与深度
+        end
+        R->>R: post_process
+        R-->>App: 借用最终图像或移出离线结果
     end
-  end
-  Scene->>MainRT: create SSAA-sized buffers
-  loop each model
-    Scene->>PS: create shader(mode, model, lighting)
-    loop each face
-      Scene->>PS: vertex(pass, face, vertex) x3
-      Scene->>Raster: rasterize(pass, clip triangle, PS, MainRT, cull)
-      Raster->>MainRT: depth test
-      Raster->>PS: fragment(corrected barycentric)
-      PS->>Model: texture/material queries
-      PS->>Shadow: PCF depth queries
-      Raster->>MainRT: color/depth write
-    end
-  end
-  Scene->>Scene: downsample(MainRT.color, ssaa)
-  Scene-->>Main: final TGAImage
 ```
+
+窗口中连续两次请求完全相同会跳过渲染。主相机改变时仍会重新绘制主图，如果光源缓存键没变则可以复用阴影。这两个复用条件分别在 `compare_preview_request` 和 `Renderer::prepare_shadow` 中实现。
 
 ## 8. 光栅化阶段内部对象关系
 
-`IShader::vertex()` 为当前三角形三个顶点填充 varying 并返回 `clip[3]`。`rasterize()` 内部使用临时 `ClipVertex`：
+`IShader::vertex(pass, iface, nthvert)` 为当前三角形三个顶点填充 varying 并返回 `clip[3]`。`rasterize()` 内部使用临时 `ClipVertex`：
 
 ```text
 ClipVertex
@@ -714,66 +534,46 @@ ClipVertex
 
 ## 9. 主类的单一职责与潜在重构
 
-| 类 | 当前核心职责 | 是否存在职责扩张 | 可选重构 |
-|---|---|---|---|
-| `Scene` | 场景拥有与 Render Pass 编排 | 同时承担相机配置、阴影配置、shader 工厂 | 拆成 SceneData、Renderer、PassBuilder |
-| `Model` | 几何/材质数据源 | 同时解析文件、持有数据、程序化生成、采样回退 | ObjLoader、Mesh、MaterialResolver |
-| `Texture` | 纹理像素采样 | 职责较集中 | 分离 SamplerState 以支持 wrap/filter 配置 |
-| `TGAImage` | 像素容器与 TGA 编解码 | 容器和格式耦合 | Image + TgaCodec/PngCodec |
-| `IShader` | 着色策略接口 | 清晰 | 可用模板静态多态优化虚调用 |
-| `RenderTarget` | 颜色/深度附件 | 清晰但固定单颜色附件 | 泛化 Attachment/Framebuffer |
-| `Lighting` | 着色 uniform | 混合普通光照和阴影资源 | Light、MaterialFlags、ShadowContext |
-| 数学模板 | 小型向量矩阵 | 清晰 | 增加奇异矩阵处理和数值策略 |
+| 对象 | 现在负责 | 何时值得继续拆分 |
+|---|---|---|
+| `Scene` | 集合、包围盒、场景准备与几何版本 | 新增独立运动的物体时再设计实例变换和失效范围 |
+| `Model` | 属性索引、材质查询、网格变换 | 大量实例共享网格时区分网格数据和实例状态 |
+| `Renderer` | 选择绘制路径和输出，局部着色器 | 多个后处理相互依赖时再引入显式资源调度 |
+| `RenderContext` | 独占缓冲、单张阴影缓存、计时 | 多光源或内存预算要求增加时定义淘汰条件 |
+| `PassMatrices` | 一趟的只读坐标变换 | 增加视图时每趟创建独立值 |
+| `PreviewRequest` 头文件 | 帧组装与比较 | 允许动态更换场景时需要同时比较场景版本 |
 
-对教学项目而言，当前结构优点是文件少、调用链短、概念容易对应；若目标转为实时或可扩展渲染器，再进行上述拆分更合适。
+单帧内部目前仍按模型和三角形顺序绘制。将三角形提交并行化之前，需处理共用的深度像素、颜色写入及着色器每面的临时数据。
 
 ## 10. 生命周期与所有权
 
 ```mermaid
 flowchart TD
-  A[main stack: Scene] -->|owns| B[vector of Model]
-  B -->|owns| C[Material and Texture]
-  C -->|owns| D[TGAImage pixels]
-  E[Scene.render stack] -->|unique_ptr owns when enabled| F[Shadow RenderTarget]
-  E -->|stack owns| G[Main RenderTarget]
-  E -->|unique_ptr owns per model| H[IShader implementation]
-  I[Lighting] -. non-owning pointer .-> F
-  H -. references .-> B
-  H -. references .-> I
+    S["Scene"] --> M["Model 与 Material"]
+    M --> T["Texture"]
+    M --> V["顶点与索引"]
+    C["RenderContext"] --> B["主目标和降采样图"]
+    C --> D["光源深度与配套矩阵"]
+    L["本帧 Lighting"] -.->|借用| D
+    H["本模型的 shader"] -.-> L
+    H -.-> M
+    W["PreviewFrame"] -.->|借用| B
 ```
 
-- `Scene` 与其中的 `Model` 生命周期贯穿加载、准备和渲染。
-- `Model` 直接拥有材质与贴图，不依赖外部资源管理器。
-- 阴影 RenderTarget 只在 `render()` 且开启阴影时存在，由 `unique_ptr` 保证主 Pass 结束前有效。
-- `Lighting::shadow_map` 不拥有阴影图，不能比 `shadow_target` 活得更久。
-- 每个模型在主 Pass 中创建一个具体 Shader；Shader 通过引用读取该 Model 和同一帧 Lighting。
+`Renderer::render(scene, request)` 在局部工作区销毁前移出最终图像。`Renderer::render(scene, request, context)` 返回 `const TGAImage&`。下一次复用同一工作区时旧图会被覆盖，跨帧比较要先复制。`depth_out` 始终是调用方提供的独立图像。
+
+`RenderContext` 不可并发写入。并行测试将两个工作区分别放在两个执行线程中，只有已准备好的场景被共享。场景修改不能与读取该场景的渲染并发。
 
 ## 11. 面试时如何讲这张类图
 
-可以按三层讲述：
+先从一次相机拖动讲起。窗口生成新请求，主相机变了，场景没有变。`Renderer` 新建主相机矩阵，复用原场景和该窗口的工作区。如果单位光向与阴影图边长也没变，就直接借用配对的光源深度图和投影矩阵。主趟绘制后，窗口借用最终像素进行展示。
 
-1. **数据层**：`Model → Material → Texture → TGAImage`，解决几何、材质和像素从哪里来。
-2. **算法层**：`IShader` 继承体系和 `our_gl` 自由函数，解决三角形如何变成带颜色的片元。
-3. **编排层**：`Scene + RenderOptions + Lighting + RenderTarget`，解决一帧渲染几趟、每趟用什么状态、结果写到哪里。
-
-推荐的完整回答：
-
-> Scene 是最高层 Facade，拥有多个 Model，并根据 RenderOptions 编排阴影 Pass 和主 Pass。Model 向 Shader 提供按面索引的几何、材质和纹理数据；Texture 封装双线性采样，TGAImage 只负责底层像素。具体着色器都实现 IShader，顶点阶段输出裁剪坐标并保存 varying，通用 rasterize 负责裁剪、重心坐标、深度和透视校正，再回调 fragment。RenderTarget 是两个 Pass 共用的 framebuffer 抽象，Lighting 则是主 Pass 的 uniform 集合，并通过非拥有指针引用第一趟生成的阴影深度。
+`renderer.sessions` 将两个会话生成的 256 帧逐字节对照串行参考，验证两份工作区的隔离。单帧内仍按顺序绘制。
 
 ## 12. 阅读源码的建议入口
 
-1. 从 `Scene::render()` 看对象如何协作；
-2. 进入内部 `draw_model()` 看 `vertex → rasterize → fragment`；
-3. 阅读 `rasterize()` 和 `rasterize_sub_triangle()`；
-4. 对照 `PhongShader` 看 varying 如何写入和读取；
-5. 进入 `Model` 看数据访问背后的 OBJ/材质回退；
-6. 最后阅读 `geometry.h` 与 `TGAImage`，理解底层支撑。
-
-读完后应能回答：
-
-- 谁拥有模型、纹理、阴影缓冲和着色器？
-- `RenderOptions` 与 `Lighting` 为什么是两个结构？
-- 为什么 `Scene` 不直接计算像素颜色？
-- 为什么 `IShader` 不需要知道近平面裁剪产生的新顶点？
-- 为什么 Shader 中的 varying 让同一实例不适合并发处理多个三角形？
-- 若改成多线程、PBR 或多光源，最先需要拆分哪些职责？
+1. 对照 `main.cpp`、`viewer/viewer_main.cpp` 和 `viewer/PreviewRequest.h`，找到场景准备与帧请求的分界。
+2. 在 `renderer.cpp` 从 `Renderer::render_frame` 跟到 `prepare_shadow`、`draw_main_pass` 和 `post_process`。
+3. 在 `pass_matrices.h`、`shaders.cpp`、`our_gl.cpp` 中追踪同一顶点和同一视口。线框分支在 `wireframe.cpp`。
+4. 在 `model.cpp` 看 OBJ 与 MTL 解析、材质采样和回退。
+5. 通过 `tests/renderer_test.cpp` 和 `tests/render_sessions_test.cpp` 检查图像所有权和会话隔离。

@@ -5,6 +5,7 @@
 #include <vector>
 #include "PreviewWindow.h"
 #include "render_presets.h"
+#include "scene.h"
 
 namespace fs = std::filesystem;
 
@@ -29,7 +30,7 @@ namespace {
 
 int wmain(int argc, wchar_t** argv) try {
     SetConsoleOutputCP(CP_UTF8);
-    RenderOptions options;
+    FrameRequest options;
     options.width = 960;
     options.height = 640;
     options.ssaa = 1;
@@ -69,7 +70,7 @@ int wmain(int argc, wchar_t** argv) try {
         }
     }
     // prepare 会直接变换模型顶点。切换调试视图复用同一份几何和纹理。
-    scene.prepare(options);
+    scene.prepare();
     return run_preview(scene, options, paths.front().filename().wstring());
 } catch (const std::exception& error) {
     std::cerr << "预览失败: " << error.what() << '\n';

@@ -2,7 +2,7 @@
 
 一个用 C++20 编写的 CPU 软件光栅化渲染器，支持 OBJ / MTL、透视校正插值、Blinn-Phong、法线贴图、阴影与 SSAA。离线程序导出 PNG 或 TGA，Windows 预览器用 GDI 显示 CPU 生成的像素。渲染过程不依赖第三方渲染库。
 
-**矩阵隔离 · `refactor/render-pipeline`**　主相机与光源各持一份 `PassMatrices`，通过参数传入着色器、实体和线框管线，增加双会话隔离测试。
+**渲染管线重构 · `refactor/render-pipeline`**　按绘制阶段传递矩阵，拆分场景、帧请求、渲染器与工作区。两个并发会话共 256 帧颜色和深度匹配串行参考。
 
 [构建与运行](#快速开始) · [窗口操作](#窗口预览) · [分支迭代](#架构与渲染迭代) · [仓库首页](https://github.com/March-teacher/TinyRenderer)
 
@@ -27,6 +27,7 @@
 - [命令行参数](#命令行参数)
 - [渲染管线原理](#渲染管线原理)
 - [代码结构](#代码结构)
+  - [在代码中渲染一帧](#在代码中渲染一帧)
 - [素材来源与署名](#素材来源与署名)
 - [已知简化与可扩展方向](#已知简化与可扩展方向)
 
@@ -45,14 +46,14 @@
 |---|---|---|
 | OBJ / MTL 加载与多模型场景组织 | `model.cpp`、`scene.cpp` | 头部和眼球保持相对位置，不同面使用对应材质 |
 | 光栅化与着色器接口组织 | `our_gl.cpp`、`shaders.cpp` | 切换着色模式，观察深度、UV 和法线 |
-| 阴影与抗锯齿接入 | `scene.cpp`、`shaders.cpp` | 对比阴影开关与不同 SSAA 倍率 |
+| 阴影与抗锯齿接入 | `renderer.cpp`、`shaders.cpp` | 对比阴影开关与不同 SSAA 倍率 |
 | 角色素材适配与问题修复 | `texture.cpp`、`shaders.cpp`、`main.cpp` | 修正纹理 V 方向、光照颜色空间，并提供 MMD 参数预设 |
 | 构建和使用说明整理 | `CMakeLists.txt`、`build.bat`、`docs/` | 从源码构建并复现示例图片 |
 | CPU 帧缓冲预览 | `viewer/`、`tests/viewer_frame_test.cpp` | 调整窗口尺寸，检查画面比例和像素行对齐 |
 | 轨道相机 | `viewer/OrbitCamera.*`、`viewer/PreviewWindow.cpp` | 环绕观察、平移和缩放，再复位并与首帧逐像素比较 |
 | 键鼠交互 | `viewer/CameraInput.h`、`viewer/PreviewOverlay.cpp` | 手动接管自动环绕，点击切换视图，隐藏操作栏后全屏展示 |
 | 渲染调试 | `viewer/RenderDebug.h`、`Project1/wireframe.cpp` | 固定机位切换着色、深度、法线与 UV，保存当前帧与离线输出对照 |
-| 交互渲染性能 | `Project1/scene.cpp`、`benchmarks/render_benchmark.cpp` | 观察阴影图复用，比较同一相机路径下的渲染耗时与像素 |
+| 交互渲染性能 | `Project1/renderer.cpp`、`benchmarks/render_benchmark.cpp` | 观察阴影图复用，比较同一相机路径下的渲染耗时与像素 |
 | 法线贴图优化 | `Project1/shaders.cpp`、`benchmarks/shader_benchmark.cpp` | 从逐片元求逆推导出按面复用的计算，检查镜像 UV、退化回退和跨版本图像差异 |
 
 这些内容是当前代码的实现范围，不代表实现了完整游戏引擎或 MMD 渲染系统。
@@ -77,7 +78,7 @@
 |---:|---|---|---|---:|---|
 | 1 | 工程基础 | [`feature/engineering-foundation`](https://github.com/March-teacher/TinyRenderer/tree/feature/engineering-foundation) | Windows 命令行支持中文路径，统一 OBJ、MTL、TGA 和 PNG 文件访问。离线默认输出和帮助同步为 1920×1080。 | 7/7 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/viewer-controls...feature/engineering-foundation) |
 | 2 | 着色优化 | [`perf/shader-optimization`](https://github.com/March-teacher/TinyRenderer/tree/perf/shader-optimization) | 按三角形复用切线空间计算，保留镜像 UV 的方向，退化时回退到插值法线。增加材质测试和固定轨迹基准。 | 9/9 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/engineering-foundation...perf/shader-optimization) |
-| 3 | 矩阵隔离 | [`refactor/render-pipeline`](https://github.com/March-teacher/TinyRenderer/tree/refactor/render-pipeline) | 主相机与光源各持一份 `PassMatrices`，通过参数传入着色器、实体和线框管线，增加双会话隔离测试。 | 11/11 | [差异](https://github.com/March-teacher/TinyRenderer/compare/perf/shader-optimization...refactor/render-pipeline) |
+| 3 | 渲染管线重构 | [`refactor/render-pipeline`](https://github.com/March-teacher/TinyRenderer/tree/refactor/render-pipeline) | 按绘制阶段传递矩阵，拆分场景、帧请求、渲染器与工作区。两个并发会话共 256 帧颜色和深度匹配串行参考。 | 13/13 | [差异](https://github.com/March-teacher/TinyRenderer/compare/perf/shader-optimization...refactor/render-pipeline) |
 
 ### 预览器与交互
 
@@ -270,23 +271,25 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 
 点按移动键微调，长按连续移动。鼠标拖动、滚轮缩放、按键移动和自动环绕时，内部图像长边最多 640 像素。松键、暂停或停止滚动约 150 毫秒后，上限恢复到 1600 像素。拖动窗口边框时等比显示缓存帧，松开后按新画幅渲染。F12 保存内部尺寸的原图，操作栏、计时和留边均不会写入 PNG。需要清晰截图时先暂停并等待尺寸恢复。
 
-标题中的 `ms` 只计最近一次 `Scene::render` 耗时。`FPS` 取最近约一秒新帧交付的实际间隔，重绘缓存不计数。模式、渲染选项或尺寸改变后重新采样，样本不足或空闲约一秒时显示 `-- FPS`。`tris` 是场景输入三角形总数，包含背面和画面外的三角形。
+标题中的 `ms` 只计最近一次 `Renderer::render` 耗时。`FPS` 取最近约一秒新帧交付的实际间隔，重绘缓存不计数。模式、渲染选项或尺寸改变后重新采样，样本不足或空闲约一秒时显示 `-- FPS`。`tris` 是场景输入三角形总数，包含背面和画面外的三角形。
 
 按 `4`、`P`、`L` 后拖动相机。第一次开启阴影时会看到“重建”，后续在几何、单位光向和阴影图边长都相同时显示“命中”。边长取内部宽、高和 1024 的最大值。关闭阴影或切换到调试视图会暂停使用缓存，返回后再次检查。每个窗口只保留最近一张阴影图。
 
 分项时间均为毫秒。阴影包含光照参数准备和缓存检查或重建，主趟含相机设置、清屏和绘制，后处理含深度可视化和降采样。前三项合计为渲染耗时。显示单列统计补行、操作栏合成和 GDI 提交。按 `P` 或 `H` 只更新界面，不触发场景渲染。
 
-在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 11 项测试，无需打开交互窗口。
+在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 13 项测试，无需打开交互窗口。其中两个 GDI 测试只在 Windows 构建。
 
 - `viewer.orbit_camera` 验证相机旋转、极点保护、缩放和通过真实投影矩阵得到的平移像素数。
 - `viewer.camera_input` 重放点按、长按、反向组合键、加速、自动环绕和手动接管，检查长帧位移上限。
 - `viewer.camera_render` 加载固定头部模型，检查旋转能改变画面，复位后与同次运行的首帧逐字节一致。
+- `viewer.preview_request` 检查交互与静止分辨率、首帧、完整请求比较和帧率统计重置条件。
 - `viewer.render_debug` 对比七种渲染输出，检查视图切换、法线贴图、阴影、深度一致性、线段裁剪和帧率计算。
 - `viewer.frame` 在 Windows 上用 GDI 内存位图检查行对齐、颜色、方向和留边。
 - `viewer.overlay` 用内存位图检查高 DPI 与紧凑布局的按钮命中、帮助遮挡和隐藏后的纯画面。
 - `renderer.context` 检查跨帧容量复用、清屏、阴影图失效及各视图与独立渲染的逐字节一致性。
 - `renderer.pass_matrices` 用已知坐标检验两种投影、视口、非法输入与相机和光源交错调用。
 - `renderer.sessions` 在同一只读场景上并行运行两个会话，逐字节对照串行生成的 256 帧颜色和附加深度结果。
+- `renderer.api` 对照七种模式的新旧入口，验证图像所有权、场景副本和非法相机请求对缓存的影响。
 - `renderer.tangent_frame` 用已知方向和独立的矩阵求逆解检查切线标架，覆盖镜像、剪切、绕序、尺度变化与退化回退。
 - `renderer.phong_normals` 生成小型 OBJ、MTL 和 TGA，检查同一着色器切换材质、贴图空间、缺失 UV 和法线贴图开关时的光照结果。
 
@@ -543,10 +546,10 @@ n  · t = 0
 
 `Model::normal_map` 按面同时选择贴图和坐标空间。材质的向量法线贴图优先，其次使用模型的 `_nm_tangent.tga` 或 `_nm.tga`。后者沿用当前物体空间直读路径。没有完整 UV 或关闭法线贴图时直接使用插值法线。切线空间遇到退化几何、退化 UV 或近乎平行于三角形平面的插值法线时也保留原法线。
 
-### 11. 阴影贴图 —— `scene.cpp` + `shaders.cpp: shadow_factor()`
+### 11. 阴影贴图 —— `renderer.cpp` + `shaders.cpp: shadow_factor()`
 
 **第一趟**：把相机搬到光源位置，用正交投影渲染一张深度图，
-记下完整的变换链 `M_shadow = Viewport · Projection · ModelView`。
+记下完整的变换链 `M_shadow = pass.viewport · pass.projection · pass.view`。
 
 **第二趟**：着色时把像素的世界坐标用 `M_shadow` 变换到光源视角的屏幕空间，
 如果它的深度明显大于深度图里记录的值，说明它和光源之间还夹着别的东西——处在阴影里。
@@ -581,11 +584,15 @@ Project1/
 ├── tgaimage.h/cpp  TGA 图像的读写（含 RLE 编解码）
 ├── image_io.h/cpp  按后缀分发的图像保存；内含零依赖 PNG 编码器
 ├── texture.h/cpp   贴图采样：双线性插值、repeat 环绕、法线贴图解码、程序化棋盘格
-├── model.h/cpp     OBJ/MTL 解析、三角化、法线生成、贴图发现、包围盒与变换
-├── pass_matrices.* 主相机和光源各自的观察、投影、视口矩阵
-├── our_gl.h/cpp    IShader 接口、近平面裁剪、光栅化与深度测试
-├── shaders.h/cpp   ★ 各种着色器：Depth / Flat / Gouraud / Phong / Debug
-├── scene.h/cpp     场景组装与渲染流程编排（阴影趟 → 主趟 → 降采样）
+├── model.h/cpp     OBJ 与 MTL 加载、材质查询、法线生成和变换
+├── scene.h/cpp     管理模型集合和几何版本，整体归一化，按需添加地板
+├── render_options.h   SceneBuildOptions、FrameRequest、ShaderMode 和兼容参数
+├── renderer.h/cpp  编排阴影、实体或线框绘制、深度输出与降采样
+├── render_context.h   单会话的工作区、阴影缓存和分项计时
+├── render_target.h    颜色与深度附件，成员函数实现在 our_gl.cpp
+├── pass_matrices.* 观察、投影与视口矩阵的构造和逐趟传递
+├── our_gl.h/cpp    IShader、近平面裁剪、光栅化、深度测试与图像处理
+├── shaders.h/cpp   具体着色器 Depth / Flat / Gouraud / Phong / Debug
 ├── wireframe.cpp   线段齐次裁剪、屏幕投影与整数 Bresenham 画线
 └── main.cpp        命令行解析、离线导出和早期画线示例
 
@@ -593,24 +600,49 @@ viewer/
 ├── viewer_main.cpp    解析模型路径、加载和准备场景
 ├── OrbitCamera.*      环绕、平移、缩放和复位
 ├── CameraInput.h      按键状态、按时间移动和自动环绕
+├── PreviewRequest.h   帧请求组装、交互分辨率与重复帧判断
 ├── RenderDebug.h      视图状态、光照开关与帧率统计
 ├── PreviewWindow.*    Win32 输入、消息循环与按需渲染
 ├── PreviewOverlay.*   操作栏、帮助、分项计时与按钮命中
 └── PreviewFrame.h     管理缓存帧、行对齐和 GDI 显示
 ```
 
-主要职责可以概括为：
+### 在代码中渲染一帧
 
+离线导出和窗口预览都把准备好的 `Scene` 与一份 `FrameRequest` 交给 [Renderer](Project1/renderer.h)。场景组装期间调用一次 `prepare`，相机移动只改变下一帧的请求。
+
+```cpp
+#include "scene.h"
+#include "renderer.h"
+
+int main() {
+    Scene scene;
+    if (!scene.add_model("obj/african_head/african_head.obj")) return 1;
+    SceneBuildOptions build;
+    build.floor = true;
+    scene.prepare(build);
+
+    FrameRequest frame;
+    frame.width = 640;
+    frame.height = 427;
+    frame.ssaa = 1;
+    TGAImage depth;
+    const auto snapshot = Renderer::render(scene, frame, &depth);
+
+    RenderContext context;
+    frame.eye.x += 0.2;
+    const auto& preview = Renderer::render(scene, frame, context);
+    return snapshot.width() == preview.width() && depth.height() == frame.height ? 0 : 1;
+}
 ```
-main        解析参数，组织程序入口和图片保存
-scene       管理模型，安排阴影与主渲染流程
-our_gl      执行裁剪和光栅化，调用着色器接口
-shaders     读取模型属性和材质，计算片元颜色
-model       管理网格、材质与纹理资源
-```
+
+- `snapshot` 和 `depth` 由调用方持有。`preview` 借用工作区，下一次使用同一工作区渲染前要保留的图像需先复制。线框传入 `depth_out` 时得到空图。
+- 相机和光源分别创建 [PassMatrices](Project1/pass_matrices.h)。顶点和线框调用 `pass.clip(world)`，实体裁剪后由 `rasterize` 读取同一份视口。主相机无需恢复任何全局状态。
+- 多个会话可以并发读取已准备好的场景。各自使用独立的工作区、请求和深度输出，绘制期间保持几何与材质不变。窗口仍同步按需绘制，单帧内部仍按顺序提交三角形。
+- 原有 `RenderOptions` 和两种 `Scene::render` 调用仍可使用。旧式矩阵全局量已移除，自定义着色器需要实现 `vertex(const PassMatrices&, int, int)`。
 
 `main.cpp` 保留了 `line1`、`line2`、`line3` 三个教学版本，依次演示固定步长采样、以 x 为参数和交换主轴。
-离线程序与预览器都经 `Scene::render` 调用 `wireframe.cpp` 中的整数 Bresenham 实现。
+离线程序与预览器都经 `Renderer::render` 调用 `wireframe.cpp` 中的整数 Bresenham 实现。
 每条边先在齐次空间与六个视锥面求交，再做透视除法。实体三角形仍只显式裁剪近平面。
 
 ---
@@ -641,7 +673,7 @@ model       管理网格、材质与纹理资源
 |---|---|---|
 | 颜色过滤仍在 sRGB 数值上进行 | 双线性采样与 SSAA 的边缘混色不是严格线性的 | 后续可将纹理过滤和降采样也移入线性空间 |
 | 纹理无 mipmap | 远处高频贴图容易出现锯齿和摩尔纹 | 预生成 mip 链并选择合适层级 |
-| 单线程 | 大模型 + 高倍 SSAA 会比较慢 | 按互不重叠的屏幕区域分块并行，每线程一份着色器实例 |
+| 单帧仍由一个线程绘制 | 大模型和高倍 SSAA 较慢 | 按互斥区域分块，验证深度写入和每线程着色器的隔离 |
 | 只支持单个平行光 | 无法做多光源、点光源、聚光灯 | 光源列表 + 每个光源一张阴影图（点光源用立方体贴图） |
 | 不支持透明 / alpha 混合 | `african_head_eye_outer`（角膜）会渲染成不透明白球 | 按深度排序 + 混合，或改用 alpha test |
 | 凹多边形按扇形三角化 | 可能产生错误的三角形覆盖 | 导出前先三角化，或改用耳切法 |

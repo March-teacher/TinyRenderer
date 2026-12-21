@@ -18,17 +18,7 @@
 #include "geometry.h"
 #include "model.h"
 #include "our_gl.h"
-
-// 命令行 --shader 选项对应的着色模式
-enum class ShaderMode {
-    Wire,     // 线框：不走光栅化，直接画三角形的边
-    Flat,     // 平直着色
-    Gouraud,  // 逐顶点光照
-    Phong,    // 逐像素光照（默认）
-    Normal,   // 调试：把法线方向可视化成颜色
-    UV,       // 调试：把纹理坐标可视化成颜色
-    Depth,    // 调试：输出深度缓冲
-};
+#include "render_options.h"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 整个场景共享的光照 / 阴影参数（相当于 GLSL 里的一组 uniform block）
