@@ -138,10 +138,12 @@ vec3 Model::linevert(const int iline, const int nthvert) const {
 // ─────────────────────────────────────────────────────────────────────────────
 // 材质与贴图查询
 //
-// 统一的回落顺序：材质自带贴图 → 模型级约定贴图 → 材质常量 → 内置默认值。
+// 漫反射先检查棋盘格覆盖，常规回退顺序为材质贴图 → 模型级约定贴图 → 材质常量 → 默认值。
 // 把这套优先级收敛在这里，着色器就只管"要颜色"，不必知道贴图究竟从哪来。
 // ─────────────────────────────────────────────────────────────────────────────
 vec3 Model::diffuse(const int iface, const vec2& uv) const {
+    // 必须先于 map_Kd 判断，否则有 MTL 漫反射贴图的面无法观察 UV 棋盘格。
+    if (checker && has_valid_uv(iface)) return checker->sample(uv);
     const int mi = face_mtl.empty() ? -1 : face_mtl[iface];
     if (mi >= 0) {
         const Material& m = materials[mi];
@@ -170,19 +172,23 @@ double Model::shininess(const int iface) const {
     return (mi >= 0) ? std::max(1.0, materials[mi].Ns) : 32.0;
 }
 
-Model::NormalMapView Model::normal_map(const int iface) const {
-    const int mi = face_mtl.empty() ? -1 : face_mtl[iface];
-    // MTL 的向量法线贴图按切线空间处理，即使同一个模型还有物体空间的 _nm.tga。
-    const bool material_map = mi >= 0 && materials[mi].map_bump;
-    if (!material_map && !map_normal) return {};
+bool Model::has_valid_uv(const int iface) const {
     // uv() 会将缺失值补为 (0,0)，这里要区分真实的原点和不完整的 UV 三角形。
     const int first = 3 * iface;
     for (int i = 0; i < 3; ++i) {
         const int index = face_tex[first + i];
-        if (index < 0) return {};
+        if (index < 0) return false;
         const vec2& uv = tex_coords[index];
-        if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return {};
+        if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return false;
     }
+    return true;
+}
+
+Model::NormalMapView Model::normal_map(const int iface) const {
+    const int mi = face_mtl.empty() ? -1 : face_mtl[iface];
+    // MTL 的向量法线贴图按切线空间处理，即使同一个模型还有物体空间的 _nm.tga。
+    const bool material_map = mi >= 0 && materials[mi].map_bump;
+    if ((!material_map && !map_normal) || !has_valid_uv(iface)) return {};
     if (material_map) return { materials[mi].map_bump.get(), true };
     return { map_normal.get(), normal_map_is_tangent };
 }

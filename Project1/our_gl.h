@@ -8,7 +8,7 @@
 //        │                                              │
 //        └─────────── 由 IShader::vertex() 负责 ─────────┘
 //                                                        │
-//                        近平面裁剪 → 透视除法 → 视口变换 → 光栅化
+//                        六面齐次裁剪 → 透视除法 → 视口变换 → 光栅化
 //                                                        │
 //                                          深度测试 → IShader::fragment()
 //                                                        │
@@ -43,7 +43,7 @@ struct IShader {
     // pass 只在本次调用内借用。五种着色器共享同一条坐标变换路径。
     virtual vec4 vertex(const PassMatrices& pass, int iface, int nthvert) = 0;
 
-    // 片元着色器：bar 是该像素相对于当前三角形三个顶点的重心坐标
+    // 片元着色器：bar 始终相对于裁剪前的三个原始顶点，按 vertex 的顺序排列
     //（已做透视校正，三个分量之和为 1）。
     // 返回 false 表示丢弃该片元（不写颜色也不写深度）。
     virtual bool fragment(const vec3& bar, TGAColor& color) = 0;
@@ -51,7 +51,8 @@ struct IShader {
 
 // 光栅化一个三角形。clip 是三个顶点在 **裁剪空间** 的齐次坐标，
 // 必须与调用 shader.vertex() 的顺序一致（片元里的重心坐标依此为准）。
-// backface_cull 为 true 时丢弃背向相机的三角形。
+// 先裁至 -w <= x,y,z <= w。屏幕 Y 向上，逆时针为正面，共享边按左上规则归属。
+// backface_cull 为 true 时丢弃背面，否则两种绕序使用相同的覆盖规则。
 void rasterize(const PassMatrices& pass, const vec4 clip[3], IShader& shader,
                RenderTarget& target, bool backface_cull);
 

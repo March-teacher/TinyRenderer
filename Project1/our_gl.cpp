@@ -1,8 +1,10 @@
 #include <cmath>
 #include <algorithm>
-#include <limits>
+#include <array>
+#include <span>
 #include <stdexcept>
 #include "our_gl.h"
+#include "clip_space.h"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 渲染目标
@@ -29,177 +31,171 @@ void RenderTarget::reset_depth_only(int width, int height) {
 }
 
 namespace {
-
-    // 裁剪过程中的顶点：除了裁剪空间坐标，还要记住它相对于 原三角形 的重心坐标。
-    //
-    // 这是本文件里最值得说的一个设计。近平面裁剪会切出新的顶点，如果只保留位置，
-    // 后续插值就找不回原三角形的属性了；常见做法是让裁剪器去插值所有 varying，
-    // 但那样 varying 就必须泛型化，着色器接口会被污染。
-    // 换个角度：重心坐标本身就是三维空间中的仿射函数，可以像普通属性一样插值。
-    // 于是只要给每个裁剪后的顶点带上"我在原三角形里的重心坐标"，
-    // 光栅化时把子三角形的重心坐标换算回原三角形的重心坐标即可，
-    // IShader 完全感知不到裁剪的存在。
+    // 裁剪只插值位置和原三角形权重。UV、法线等 varying 留在着色器内，
+    // 子三角形的片元最后再映回三个原始顶点，着色器无需知道裁出了几条边。
     struct ClipVertex {
-        vec4 pos;   // 裁剪空间齐次坐标
-        vec3 bary;  // 相对于原三角形三个顶点的重心坐标
+        vec4 pos;
+        vec3 bary;
     };
 
-    // 计算顶点到近平面的有符号距离 判断是否要裁剪
-    // 近平面的隐函数：d(v) = v.z + v.w。
-    // d > 0 在近平面之内（相机前方），d = 0 恰在近平面上，d < 0 需要裁掉。
-    // 之所以是这个式子：NDC 的近平面是 z/w = -1，即 z + w = 0。
-    inline double near_plane_distance(const vec4& v) {
-        return v.z + v.w;
-    }
+    // 凸多边形每裁一个半空间至多增加一个顶点。三角形依次过六面，最多九点。
+    constexpr int max_vertices = 3 + static_cast<int>(clip_space::planes.size());
+    using Polygon = std::array<ClipVertex, max_vertices>;
 
-    // Sutherland–Hodgman 多边形裁剪，只针对近平面这一个平面。
-    //
-    // 为什么只裁近平面？左右上下四个面可以靠光栅化时的屏幕包围盒求交来"免费"完成；
-    // 远平面裁掉与否对结果没影响。唯独近平面非裁不可——一旦顶点跑到相机后面，
-    // w 会变成 0 或负数，透视除法要么除零，要么把几何翻到屏幕另一侧。
-    int clip_against_near_plane(const ClipVertex in[3], ClipVertex out[4]) {
-        int n = 0;
-        for (int i = 0; i < 3; i++) {
-            const ClipVertex& cur  = in[i];
-            const ClipVertex& next = in[(i + 1) % 3];               // 保证图形封闭性
-            const double d_cur  = near_plane_distance(cur.pos);
-            const double d_next = near_plane_distance(next.pos);
-
-            if (d_cur >= 0) out[n++] = cur;                 // 当前点在内侧，保留
-
-            if ((d_cur >= 0) != (d_next >= 0)) {            // 这条边穿过了近平面
-                // 求交点参数：沿边线性插值到 d == 0 处
-                const double t = d_cur / (d_cur - d_next);
-                ClipVertex hit;
-                // 核心 对属性的同步插值
-                hit.pos  = cur.pos  + (next.pos  - cur.pos)  * t;
-                hit.bary = cur.bary + (next.bary - cur.bary) * t;
-                out[n++] = hit;
+    // 两块存储都由 rasterize 持有，返回视图只借用最终有效的顶点。
+    // Sutherland–Hodgman。全内时原地跳过，部分相交才写另一块缓冲并交换指针。
+    std::span<const ClipVertex> clip_to_frustum(Polygon& input, Polygon& scratch) {
+        auto* src = input.data();
+        auto* dst = scratch.data();
+        std::size_t n = 3;
+        for (const auto plane : clip_space::planes) {
+            double distance[max_vertices];
+            std::size_t outside = 0;
+            for (std::size_t i = 0; i < n; ++i) {
+                distance[i] = plane.distance(src[i].pos);
+                outside += distance[i] < 0;
             }
+            if (!outside) continue;
+            if (outside == n) return {};
+
+            std::size_t count = 0;
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto j = (i + 1) % n;
+                if (distance[i] >= 0) {
+                    if (count == max_vertices) return {};
+                    dst[count++] = src[i];
+                }
+                // 恰在面上的顶点已由上面的保留规则处理。只对严格异号的边求交，
+                // 避免重复顶点造成退化扇形，或多次命中数组容量上限。
+                if (distance[i] == 0 || distance[j] == 0 || (distance[i] < 0) == (distance[j] < 0))
+                    continue;
+                const auto in = distance[i] > 0 ? i : j;
+                const auto out = in == i ? j : i;
+                const auto& a = src[in];
+                const auto& b = src[out];
+                const auto hit = clip_space::intersect(plane, a.pos, b.pos, distance[in], distance[out]);
+                if (count == max_vertices || !clip_space::finite(hit.pos)) return {};
+                dst[count++] = {hit.pos, a.bary * hit.inside_weight + b.bary * hit.outside_weight};
+            }
+            if (count < 3) return {};
+            std::swap(src, dst);
+            n = count;
         }
-        return n; // 0（全裁掉）、3（原样或切成三角形）或 4（切成四边形）
+        return {src, n};
     }
 
-    // 屏幕空间的两倍有向面积。正负号代表三角形的绕序，用来做背面剔除。
-    inline double signed_area2(const vec3& a, const vec3& b, const vec3& c) {
-        return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    struct ScreenVertex {
+        vec3 pos;    // x、y 为屏幕连续坐标，z 为映射到 [0,1] 的 z/w
+        double w;    // 裁剪空间的 w，只给透视校正使用
+        vec3 bary;   // 仍相对于原三角形
+    };
+
+    double signed_area2(const vec3& a, const vec3& b, const vec3& p) {
+        return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
     }
 
-    // 光栅化一个"已经在近平面内侧"的子三角形。
-    // screen[] 是屏幕空间坐标（x,y 为像素，z 为 [0,1] 深度），
-    // w_clip[] 是各顶点在裁剪空间的 w（透视校正要用），
-    // bary_of[] 是各顶点相对于原三角形的重心坐标。
-    void rasterize_sub_triangle(const vec3 screen[3], const double w_clip[3],
-                                const vec3 bary_of[3],
-                                IShader& shader, RenderTarget& target,
-                                const bool backface_cull) {
-        const double area2 = signed_area2(screen[0], screen[1], screen[2]);
+    // 正面已统一成逆时针，屏幕 Y 向上。沿边走时内部在左边，所以左边向下、上边向左。
+    // 共享边两侧从相同端点计算同一行列式，只翻转符号。若各自以起点做减法，
+    // 浮点舍入可能把同一个中心判在两侧。零只归左边或上边，不加重叠的 epsilon 带。
+    struct Edge {
+        bool inclusive;
+        const vec3& a;
+        const vec3& b;
 
-        // 退化三角形（三点共线）没有面积，直接跳过，同时避免后面除零
-        if (std::abs(area2) < 1e-12) return;
+        Edge(const vec3& from, const vec3& to)
+            : inclusive(from.y > to.y || (from.y == to.y && from.x > to.x)),
+              a(inclusive ? from : to), b(inclusive ? to : from) {}
 
-        // 背面剔除：约定逆时针（面积为正）为正面。
-        // 对封闭模型来说，背面本来就会被正面挡住，提前扔掉能省一半光栅化开销。
-        if (backface_cull && area2 < 0) return;
+        double evaluate(const vec3& p) const {
+            const double area = signed_area2(a, b, p);
+            return inclusive ? area : -area;
+        }
 
-        // 屏幕空间包围盒，并与画布求交——这一步顺带完成了左右上下四个面的裁剪
-		// floor 向下取整，ceil 向上取整，保证包围盒覆盖整个三角形
-        int xmin = static_cast<int>(std::floor(std::min({ screen[0].x, screen[1].x, screen[2].x })));
-        int xmax = static_cast<int>(std::ceil (std::max({ screen[0].x, screen[1].x, screen[2].x })));
-        int ymin = static_cast<int>(std::floor(std::min({ screen[0].y, screen[1].y, screen[2].y })));
-        int ymax = static_cast<int>(std::ceil (std::max({ screen[0].y, screen[1].y, screen[2].y })));
-        xmin = std::max(0, xmin); ymin = std::max(0, ymin);
-        xmax = std::min(target.w - 1, xmax); ymax = std::min(target.h - 1, ymax);
+        bool covers(double value) const {
+            return value > 0 || (inclusive && value == 0);
+        }
+    };
 
-        // 阴影目标没有颜色附件。保留 fragment 的丢弃语义，仅省去颜色写入。
+    void rasterize_sub_triangle(const ScreenVertex& a, const ScreenVertex& b, const ScreenVertex& c,
+                                IShader& shader, RenderTarget& target, bool backface_cull) {
+        const double area = signed_area2(a.pos, b.pos, c.pos);
+        if (area == 0 || !std::isfinite(area) || (backface_cull && area < 0)) return;
+        // 只交换完整顶点的引用。关闭剔除时背面同样遵守左上规则，属性顺序也跟着交换。
+        const ScreenVertex& v1 = area > 0 ? b : c;
+        const ScreenVertex& v2 = area > 0 ? c : b;
+        const vec3& p0 = a.pos;
+        const vec3& p1 = v1.pos;
+        const vec3& p2 = v2.pos;
+        const Edge e0(p1, p2), e1(p2, p0), e2(p0, p1);
+
+        // 只枚举可能命中的像素中心。先用浮点与画布相交，再转 int，
+        // 支持偏移视口，也避免把完全在画布外的巨大坐标直接转成整数。
+        const double left   = std::max(0.0, std::min({p0.x, p1.x, p2.x}) - 0.5);
+        const double right  = std::min(target.w - 1.0, std::max({p0.x, p1.x, p2.x}) - 0.5);
+        const double bottom = std::max(0.0, std::min({p0.y, p1.y, p2.y}) - 0.5);
+        const double top    = std::min(target.h - 1.0, std::max({p0.y, p1.y, p2.y}) - 0.5);
+        if (left > right || bottom > top) return;
+        const int xmin = static_cast<int>(std::ceil(left)), xmax = static_cast<int>(right);
+        const int ymin = static_cast<int>(std::ceil(bottom)), ymax = static_cast<int>(top);
+
+        // 权重同时乘最小 w，归一化后它会约掉。这样既避免 1/w 溢出，
+        // 也不会因齐次坐标整体缩放而把合法的可见三角形当成零。
+        const double scale = std::min({a.w, v1.w, v2.w});
+        const vec3 reciprocal{scale / a.w, scale / v1.w, scale / v2.w};
         const bool write_color = !target.color.pixels().empty();
-        for (int y = ymin; y <= ymax; y++) {
-            for (int x = xmin; x <= xmax; x++) {
-                // 采样点取像素中心，避免相邻三角形在共享边上反复命中同一像素
-                const vec3 p{ x + 0.5, y + 0.5, 0 };
+        for (int y = ymin; y <= ymax; ++y) {
+            for (int x = xmin; x <= xmax; ++x) {
+                const vec3 p{x + 0.5, y + 0.5, 0};
+                const double u = e0.evaluate(p), v = e1.evaluate(p), w = e2.evaluate(p);
+                if (!e0.covers(u) || !e1.covers(v) || !e2.covers(w)) continue;
 
-                // ── 屏幕空间重心坐标 ──
-                // 每个分量都是"对面子三角形的面积占比"，三者之和恒为 1。
-                vec3 bc_screen{
-                    signed_area2(screen[1], screen[2], p) / area2,
-                    signed_area2(screen[2], screen[0], p) / area2,
-                    signed_area2(screen[0], screen[1], p) / area2
-                };
+                // 三个对边面积归一化就是屏幕重心。深度已做过透视除法，只线性插值一次。
+                const double z = (u * p0.z + v * p1.z + w * p2.z) / (u + v + w);
+                const auto idx = static_cast<std::size_t>(y) * target.w + x;
+                if (!(z < target.depth[idx])) continue;
 
-                // 任一分量为负说明采样点落在三角形外
-                if (bc_screen.x < 0 || bc_screen.y < 0 || bc_screen.z < 0) continue;
-
-                // ── 深度插值 ──
-                // 注意这里用的是 未经透视校正 的 bc_screen。
-                // 因为屏幕空间中真正随 x,y 线性变化的量是 z/w，而不是 z 本身；
-                // screen[i].z 已经是除过 w 的结果，所以直接线性插值就是对的。
-                const double z = bc_screen.x * screen[0].z
-                               + bc_screen.y * screen[1].z
-                               + bc_screen.z * screen[2].z;
-
-                const std::size_t idx = static_cast<std::size_t>(x) + static_cast<std::size_t>(y) * target.w;
-                if (z >= target.depth[idx]) continue;   // 深度测试：被已有的更近的片元挡住
-
-                // ── 透视校正 ──
-                // 顶点属性（uv、法线……）在 **三维空间** 里线性变化，
-                // 但投影是非线性的，所以在屏幕上它们不再线性。
-                // 正确的权重是 bc_screen[i]/w[i] 再重新归一化。
-                // 少了这一步，斜置平面上的贴图会明显扭曲（经典的"仿射贴图"瑕疵）。
-                vec3 bc_clip{ bc_screen.x / w_clip[0],
-                              bc_screen.y / w_clip[1],
-                              bc_screen.z / w_clip[2] };
-                const double sum = bc_clip.x + bc_clip.y + bc_clip.z;
-                if (std::abs(sum) < 1e-12) continue;
-                bc_clip = bc_clip / sum;
-
-                // ── 换算回原三角形的重心坐标 ──
-                // 重心坐标是仿射量，可以像普通属性一样用透视校正后的权重插值。
-                // 没有发生裁剪时，bary_of 就是三个单位向量，这里等价于恒等变换。
-                const vec3 bar = bary_of[0] * bc_clip.x
-                               + bary_of[1] * bc_clip.y
-                               + bary_of[2] * bc_clip.z;
+                // 属性先按屏幕权重 / w 校正，再将子三角形权重映回原始顶点。
+                // 面积的公共分母在归一化时消去，无需先做三次除法。
+                const vec3 weights{u * reciprocal.x, v * reciprocal.y, w * reciprocal.z};
+                const double sum = weights.x + weights.y + weights.z;
+                if (!(sum > 0)) continue;
+                const vec3 bc = weights / sum;
+                const vec3 bar = a.bary * bc.x + v1.bary * bc.y + v2.bary * bc.z;
 
                 TGAColor color;
-                if (!shader.fragment(bar, color)) continue; // 着色器主动丢弃该片元
-
+                if (!shader.fragment(bar, color)) continue; // 丢弃时颜色和深度都不写
                 target.depth[idx] = z;
-                if (write_color) target.color.set(x, y, color);
+                if (write_color) target.color.set(x, y, color); // 阴影趟没有颜色附件
             }
         }
     }
-
 } // namespace
 
 void rasterize(const PassMatrices& pass, const vec4 clip[3], IShader& shader,
                RenderTarget& target, const bool backface_cull) {
-    // ── 第一步：近平面裁剪 ────────────────────────────────────────────────
-    ClipVertex in[3] = {
-        { clip[0], vec3{ 1, 0, 0 } },
-        { clip[1], vec3{ 0, 1, 0 } },
-        { clip[2], vec3{ 0, 0, 1 } },
-    };
-    ClipVertex poly[4];
-    const int n = clip_against_near_plane(in, poly);
-    if (n < 3) return; // 整个三角形都在近平面之外
+    Polygon input, scratch;
+    for (int i = 0; i < 3; ++i) {
+        if (!clip_space::finite(clip[i])) return;
+        input[i].pos = clip[i];
+        input[i].bary[i] = 1; // 三个原始顶点的重心基向量
+    }
+    const auto polygon = clip_to_frustum(input, scratch);
+    if (polygon.empty()) return;
 
-    // ── 第二步：透视除法 + 视口变换 ──────────────────────────────────────
-    vec3   screen[4];
-    double w_clip[4];
-    for (int i = 0; i < n; i++) {
-        w_clip[i] = poly[i].pos.w;
-        if (std::abs(w_clip[i]) < 1e-12) return;              // 理论上裁剪后不会发生，保险起见
-        const vec4 ndc = poly[i].pos / w_clip[i];             // 透视除法：这一除，远处的东西就小了
-        screen[i] = proj<3>(pass.viewport * ndc);            // NDC → 像素坐标 + [0,1] 深度
+    ScreenVertex screen[max_vertices];
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        const auto& vertex = polygon[i];
+        const double w = vertex.pos.w;
+        if (!(w > 0)) return; // 齐次原点没有可定义的投影
+        const vec4 p = pass.viewport * (vertex.pos / w);
+        if (!clip_space::finite(p)) return;
+        // 六面裁剪已决定可见性。仅在视口变换后消除边界处的末位舍入。
+        screen[i] = {{p.x, p.y, std::clamp(p.z, 0.0, 1.0)}, w, vertex.bary};
     }
 
-    // ── 第三步：把裁剪后的多边形拆成三角形扇，逐个光栅化 ─────────────────
-    // 裁剪结果最多 4 个顶点，所以这里最多迭代两次。
-    for (int i = 1; i + 1 < n; i++) {
-        const vec3   sub_screen[3] = { screen[0],   screen[i],   screen[i + 1]   };
-        const double sub_w[3]      = { w_clip[0],   w_clip[i],   w_clip[i + 1]   };
-        const vec3   sub_bary[3]   = { poly[0].bary, poly[i].bary, poly[i + 1].bary };
-        rasterize_sub_triangle(sub_screen, sub_w, sub_bary, shader, target, backface_cull);
-    }
+    // 凸多边形按原绕序拆成扇形。内部对角线也由左上规则分配给一个子三角形。
+    for (std::size_t i = 1; i + 1 < polygon.size(); ++i)
+        rasterize_sub_triangle(screen[0], screen[i], screen[i + 1], shader, target, backface_cull);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

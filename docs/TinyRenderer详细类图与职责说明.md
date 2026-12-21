@@ -230,6 +230,8 @@ class Model {
   -Line index array
   -vector~Material~ materials
   -TextureHandle map_diffuse
+  -TextureHandle checker
+  -has_valid_uv(iface) bool
   -TextureHandle map_normal
   -TextureHandle map_spec
   -generate_smooth_normals() void
@@ -331,7 +333,7 @@ TGAImage *-- "0..*" TGAColor : logical pixels
 - UV 到纹素坐标时减 0.5，处理纹素中心；
 - `sample_gray()` 将贴图作为标量读取；
 - `sample_normal()` 将 RGB 从 `[0,1]` 解码到 `[-1,1]` 并归一化；
-- 可生成程序化棋盘格。
+- `--checker` 在 UV 完整且有限的面上优先返回棋盘格，只影响漫反射。缺少 UV 的面继续使用原有材质回退。未指定该选项且模型没有基色信息时，加载器仍可生成备用棋盘格。
 
 ### `TGAImage` 与 `TGAColor`
 `TGAImage` 是底层像素容器，内部按连续字节保存图像。它负责 TGA 格式、RLE 和翻转，不理解 UV、法线或材质。`TGAColor` 以 BGRA 顺序保存最多四个通道；着色器输出 RGB 时要注意与内部 BGR 顺序转换。
@@ -480,7 +482,7 @@ flowchart TD
 
 `pass_matrices.cpp` 中的四个构造函数返回矩阵值。`PassMatrices::clip` 计算 `projection * (view * embed<4>(world, 1.0))`。同一趟采用同一套变换，裁剪后才除以 w，视口把 NDC 转为像素。
 
-`renderer.cpp` 中的 `draw_model` 把同一份矩阵传给 `vertex` 和 `rasterize`。实体路径在 `our_gl.cpp` 裁剪近平面，线框路径在 `wireframe.cpp` 裁剪六个面。光源深度只由主趟 Phong 片元查询。
+`renderer.cpp` 中的 `draw_model` 把同一份矩阵传给 `vertex` 和 `rasterize`。`our_gl.cpp` 对实体三角形和阴影多边形逐面裁剪，`wireframe.cpp` 只缩短原边。二者共用 `clip_space.h` 的六面判定和交点算法。光源深度只由主趟 Phong 片元查询。
 
 ## 7. 一次完整渲染的时序图
 
@@ -531,19 +533,16 @@ ClipVertex
 └─ bary : 相对原三角形的重心坐标 vec3
 ```
 
-处理链：
-
-1. 使用 `z+w>=0` 对近平面裁剪；
-2. 裁剪交点同步插值 `pos` 和原三角形 `bary`；
-3. 对裁剪结果做透视除法和视口变换；
-4. 四边形用三角扇拆成两个子三角形；
-5. 遍历子三角形屏幕包围盒；
-6. 计算子三角形屏幕重心坐标；
-7. 插值投影后深度并 early-z；
-8. 用 `λ/w` 得到透视校正权重；
-9. 将子三角形权重映射回原三角形重心坐标；
-10. 调用具体 `fragment()`；
-11. 写入颜色和深度。
+1. `clip_space::planes` 定义近、远、左、右、下、上六个齐次半空间。
+2. `clip_to_frustum` 同步插值位置和原三角形权重，两块栈上数组交替读写。
+3. 透视除法和视口变换生成 `ScreenVertex`，保留裁剪空间 w 与原权重。
+4. 用三角扇拆分凸多边形，最多 9 个顶点、7 个子三角形。
+5. 按屏幕绕序剔除背面，关闭剔除时统一到逆时针。
+6. 每条 `Edge` 按左上规则判断像素中心是否归本三角形。
+7. 用屏幕面积权重插值投影后的深度，严格小于已存值才继续。
+8. 用 `λ/w` 归一化得到透视校正权重。
+9. 将子三角形权重映回原三角形，按原始顺序传给 `fragment`。
+10. 片元被接受后写深度。主目标同时写颜色，阴影目标仅写深度。
 
 这个设计保证 `IShader` 永远只面对原始三角形的三组 varying，不必知道裁剪后产生了几个新顶点。
 

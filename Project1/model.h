@@ -53,6 +53,7 @@ class Model {
     // "<模型名>_diffuse.tga" 这样的后缀约定放在同目录。这三张是按约定找到的
     // 模型级贴图，优先级低于材质自带的 map_*。
     TextureHandle map_diffuse; // 漫反射贴图
+    TextureHandle checker; // 显式 --checker 或无基色时生成，独立于原材质与共享贴图
     TextureHandle map_normal; // 模型级法线贴图
     TextureHandle map_spec; // 高光贴图（单通道灰度）
     bool normal_map_is_tangent = true; // "_nm_tangent" 为切线空间，"_nm" 为世界/物体空间
@@ -60,6 +61,7 @@ class Model {
     std::string model_name;   // 便于日志区分多模型场景中的各个部件
     bool ok = false;   // 是否成功加载到有效几何
 
+    bool has_valid_uv(int iface) const; // 三个顶点都引用了有效、有限的纹理坐标
     // 文件未提供任何法线时，按面积加权生成每个顶点的平滑法线。
     void generate_smooth_normals();
 
@@ -99,8 +101,7 @@ public:
     vec3 linevert(const int iline, const int nthvert) const;
 
     // ── 材质与贴图查询 ────────────────────────────────────────────────────
-    // 下面几个函数内部统一按 "材质贴图 → 模型级贴图 → 材质常量" 的优先级回落，
-    // 着色器因此不必关心贴图到底从哪来、存不存在。
+    // 有效 UV 面上的棋盘格只覆盖漫反射。其余仍按材质贴图、模型贴图、常量回退。
     vec3   diffuse  (const int iface, const vec2& uv) const; // 漫反射基色，[0,1] RGB
     double specular (const int iface, const vec2& uv) const; // 高光强度，[0,1]
     vec3   spec_color(const int iface) const;                // 高光颜色 Ks

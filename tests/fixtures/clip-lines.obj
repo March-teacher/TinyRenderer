@@ -1,7 +1,14 @@
-# Camera at the origin facing -Z. The first line enters the frustum, the second stays behind it.
+# Camera at the origin facing -Z. Only the first line intersects the frustum.
 v -0.4 0 1
 v 0.4 0 -2
 v -0.3 0.2 1
 v 0.3 0.2 1
 l 1 2
 l 3 4
+# Beyond the far plane and closer than the near plane, both inside the projected image.
+v -20 10 -120
+v 20 10 -120
+v -0.005 -0.003 -0.02
+v 0.005 -0.003 -0.02
+l 5 6
+l 7 8

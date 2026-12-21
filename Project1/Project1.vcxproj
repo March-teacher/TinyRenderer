@@ -185,6 +185,7 @@
     <ClCompile Include="wireframe.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="clip_space.h" />
     <ClInclude Include="geometry.h" />
     <ClInclude Include="image_io.h" />
     <ClInclude Include="model.h" />

@@ -361,11 +361,11 @@ Model AssetLoader::load_model(const std::string& filename, const bool force_chec
             has_color_info = true;
             break;
         }
-    // 棋盘格需要纹理坐标才能贴上去，没有 vt 的模型只能维持原样
-    if (force_checker || (!has_color_info && model.ntexcoords() > 0)) {
+    // 把调试覆盖保存在当前模型，不改写材质或原图。缺少 UV 的面仍可回退至原基色。
+    if (model.ntexcoords() > 0 && (force_checker || !has_color_info)) {
         auto checker = std::make_shared<Texture>();
         checker->make_checker(512, 16, vec3{ 0.85, 0.85, 0.85 }, vec3{ 0.30, 0.35, 0.45 });
-        model.map_diffuse = std::move(checker);
+        model.checker = std::move(checker);
     }
 
     model.ok = (model.nfaces() > 0 || model.nlines() > 0);
@@ -378,7 +378,8 @@ Model AssetLoader::load_model(const std::string& filename, const bool force_chec
               << " f="  << model.nfaces()
               << " l="  << model.nlines()
               << " mtl=" << model.nmaterials()
-              << " [漫反射:" << (model.map_diffuse ? "贴图" : (model.materials.empty() ? "默认色" : "材质色"))
+              << " [漫反射:" << (model.checker ? "棋盘格" : model.map_diffuse ? "贴图" :
+                                 model.materials.empty() ? "默认色" : "材质")
               << " 法线:"   << (model.map_normal ? (model.normal_map_is_tangent ? "切线空间" : "物体空间") : "无")
               << " 高光:"   << (model.map_spec ? "贴图" : "无")
               << "]" << std::endl;

@@ -88,11 +88,11 @@ namespace {
         TGAImage depth(1, 1, TGAImage::RGB);
         const auto image = scene.render(opt, &depth);
         check(depth.pixels().empty(), "stale depth in Wire");
-        // 穿过近平面的边仍应穿过画面中心，后方线段不能投到屏幕上。
+        // 穿过近平面的边仍应穿过画面中心。相机后方、过近、过远的线段都不能出现。
         check(image.get(40, 41)[1] == 200, "clipped edge missing");
         for (int y = 0; y < image.height(); ++y)
             for (int x = 0; x < image.width(); ++x)
-                if (y != 41) check(image.get(x, y)[1] == opt.background[1], "line behind camera");
+                if (y != 41) check(image.get(x, y)[1] == opt.background[1], "line outside frustum");
     }
 
     void check_rate() {

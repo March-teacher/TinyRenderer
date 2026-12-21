@@ -1,5 +1,6 @@
 #include "renderer.h"
 #include "scene.h"
+#include "clip_space.h"
 #include <algorithm>
 #include <cmath>
 
@@ -34,26 +35,17 @@ namespace {
         }
     }
 
-    // 齐次裁剪空间中线段为 a + t(b-a)。每个半空间保留一段 t 区间。
-    // 在透视除法前裁剪，否则相机贴近网格时 w 接近 0，画线循环可能跑到屏幕外很远。
+    // 和实体按同一顺序裁剪六个面，只缩短原边。两端在面外时整段舍弃，
+    // 只有一端在外时用交点替换该端。恰在面上的端点直接复用。
     bool clip_segment(vec4& a, vec4& b) {
-        double first = 0.0, last = 1.0;
-        for (int axis = 0; axis < 3; ++axis) {
-            for (int sign : {-1, 1}) {
-                const double da = a.w + sign * a[axis];
-                const double db = b.w + sign * b[axis];
-                if (da < 0 && db < 0) return false;
-                if ((da < 0) == (db < 0)) continue;
-                const double t = da / (da - db);
-                if (da < 0) first = std::max(first, t);
-                else last = std::min(last, t);
-                if (first > last) return false;
-            }
+        if (!clip_space::finite(a) || !clip_space::finite(b)) return false;
+        for (const auto plane : clip_space::planes) {
+            const double da = plane.distance(a), db = plane.distance(b);
+            if (da < 0 && db < 0) return false;
+            if (da < 0) a = db == 0 ? b : clip_space::intersect(plane, b, a, db, da).pos;
+            else if (db < 0) b = da == 0 ? a : clip_space::intersect(plane, a, b, da, db).pos;
         }
-        const vec4 delta = b - a;
-        if (last < 1) b = a + delta * last;
-        if (first > 0) a = a + delta * first;
-        return a.w > 0 && b.w > 0;
+        return a.w > 0 && b.w > 0 && clip_space::finite(a) && clip_space::finite(b);
     }
 
     void draw_edge(const PassMatrices& pass, vec4 a, vec4 b, TGAImage& image, TGAColor color) {

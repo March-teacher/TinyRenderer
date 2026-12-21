@@ -62,6 +62,9 @@
     <ClInclude Include="tgaimage.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="clip_space.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="our_gl.h">
       <Filter>头文件</Filter>
     </ClInclude>

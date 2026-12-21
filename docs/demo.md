@@ -80,6 +80,25 @@ $capture = Get-ChildItem -File .\captures\frame-*.png | Sort-Object LastWriteTim
 
 UV 视图用于检查纹理坐标，法线视图用于观察方向，深度图用于检查遮挡。它们是排查问题的辅助工具，不等同于自动化正确性测试。
 
+## 光栅化回归
+
+使用前面构建的 `renderer.exe`，在仓库根目录运行。样例写入 `build/raster-demo`。远处三角形要关闭自动归一化，避免被移回可见范围。
+
+```powershell
+$dir = "build/raster-demo"
+New-Item -ItemType Directory -Force $dir | Out-Null
+@("v -16 -16 -120", "v 16 -16 -120", "v 0 16 -120", "f 1 2 3") |
+    Set-Content -Encoding ascii "$dir/far.obj"
+foreach ($mode in "flat", "wire") {
+    .\renderer.exe "$dir/far.obj" -w 128 -H 128 --ssaa 1 --eye "0,0,0" --center "0,0,-1" --no-fit --no-cull --no-shadow -s $mode -o "$dir/$mode.png"
+}
+.\renderer.exe obj/luotianyi/luotianyi.obj --mmd -w 256 -H 192 --ssaa 1 -o "$dir/plain.png" --dump-depth "$dir/plain-z.png"
+.\renderer.exe obj/luotianyi/luotianyi.obj --mmd -w 256 -H 192 --ssaa 1 --checker -o "$dir/checker.png" --dump-depth "$dir/checker-z.png"
+Get-FileHash "$dir/*.png"
+```
+
+`flat.png` 和 `wire.png` 都只含背景，应有相同哈希。`plain.png` 和 `checker.png` 颜色不同，两个 `-z.png` 应相同。跨编码器比较时先解码像素。更多用例见[共享边与裁剪](../README.md#验证共享边和裁剪)。
+
 ## 阅读代码时关注什么
 
 | 问题 | 入口 |
@@ -105,4 +124,4 @@ README 中的 `demo-luotianyi.png` 是本次整理时由当前源码生成的结
 
 键位以当前构建的 `viewer.exe --help` 为准。复测时记录代码版本、构建配置、模型列表、采样和相机参数。
 
-Windows 下 14 项 CTest 覆盖相机、输入、显示、渲染视图、缓存、标架、材质、帧请求、矩阵隔离、接口兼容与贴图共享。实际窗口消息和 F12 文件对照需单独验证。两条入口共用渲染核心，结果一致仍可能遗漏共同的着色错误。切线标架测试另用矩阵解作参考。工作区复用的性能采样见 [render_benchmark](../README.md#复测渲染性能)。
+Windows 下 17 项 CTest 覆盖六面裁剪、左上规则、透视插值、相机、输入、显示、渲染视图、缓存、标架、材质、帧请求、矩阵隔离、接口兼容与贴图共享。实际窗口消息和 F12 文件对照需单独验证。两条入口共用渲染核心，结果一致仍可能遗漏共同的着色错误。切线标架测试另用矩阵解作参考，光栅化测试用原始齐次坐标反算像素权重。工作区复用的性能采样见 [render_benchmark](../README.md#复测渲染性能)。

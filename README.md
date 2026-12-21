@@ -2,9 +2,9 @@
 
 一个用 C++20 编写的 CPU 软件光栅化渲染器，支持 OBJ / MTL、透视校正插值、Blinn-Phong、法线贴图、阴影与 SSAA。离线程序导出 PNG 或 TGA，Windows 预览器用 GDI 显示 CPU 生成的像素。渲染过程不依赖第三方渲染库。
 
-**资源管理 · `feature/asset-management`**　独立解析 OBJ 和 MTL，按规范路径共享只读贴图。洛天依的 27 份材质复用 3 张纹理，解码次数从 27 降到 3。
+**光栅化正确性 · `fix/rasterization-correctness`**　实体、阴影与线框统一六面裁剪。共享边按左上规则归属，修复棋盘格被材质贴图覆盖的问题。
 
-[构建与运行](#快速开始) · [窗口操作](#窗口预览) · [分支迭代](#架构与渲染迭代) · [仓库首页](https://github.com/March-teacher/TinyRenderer)
+[构建与运行](#快速开始) · [窗口操作](#窗口预览) · [分支迭代](#架构与渲染迭代) · [共享边对照](#验证共享边和裁剪) · [仓库首页](https://github.com/March-teacher/TinyRenderer)
 
 ![渲染效果](docs/hero_diablo.png)
 
@@ -24,6 +24,7 @@
 - [效果展示](#效果展示)
 - [快速开始](#快速开始)
   - [窗口预览](#窗口预览)
+  - [验证共享边和裁剪](#验证共享边和裁剪)
 - [命令行参数](#命令行参数)
 - [渲染管线原理](#渲染管线原理)
 - [代码结构](#代码结构)
@@ -80,6 +81,9 @@
 | 2 | 着色优化 | [`perf/shader-optimization`](https://github.com/March-teacher/TinyRenderer/tree/perf/shader-optimization) | 按三角形复用切线空间计算，保留镜像 UV 的方向，退化时回退到插值法线。增加材质测试和固定轨迹基准。 | 9/9 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/engineering-foundation...perf/shader-optimization) |
 | 3 | 渲染管线重构 | [`refactor/render-pipeline`](https://github.com/March-teacher/TinyRenderer/tree/refactor/render-pipeline) | 按绘制阶段传递矩阵，拆分场景、帧请求、渲染器与工作区。两个并发会话共 256 帧颜色和深度匹配串行参考。 | 13/13 | [差异](https://github.com/March-teacher/TinyRenderer/compare/perf/shader-optimization...refactor/render-pipeline) |
 | 4 | 资源管理 | [`feature/asset-management`](https://github.com/March-teacher/TinyRenderer/tree/feature/asset-management) | 独立解析 OBJ 和 MTL，按规范路径共享只读贴图。洛天依的 27 份材质复用 3 张纹理，解码次数从 27 降到 3。 | 14/14 | [差异](https://github.com/March-teacher/TinyRenderer/compare/refactor/render-pipeline...feature/asset-management) |
+| 5 | 光栅化正确性 | [`fix/rasterization-correctness`](https://github.com/March-teacher/TinyRenderer/tree/fix/rasterization-correctness) | 实体、阴影与线框统一六面裁剪。共享边按左上规则归属，修复棋盘格被材质贴图覆盖的问题。 | 17/17 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/asset-management...fix/rasterization-correctness) |
+
+`feature/async-rendering` 仅预留分支。当前窗口按需同步渲染，单帧内部仍按顺序绘制。多会话测试验证了独立工作区可以并发使用。
 
 ### 预览器与交互
 
@@ -130,8 +134,8 @@
 
 - 坐标变换流程：模型 → 世界 → 观察 → 裁剪 → NDC → 屏幕
 - 透视 / 正交两套投影矩阵
-- 近平面裁剪（Sutherland–Hodgman），处理三角形跨越近平面时的投影问题
-- 重心坐标光栅化 + **z-buffer 深度测试**
+- 六面齐次裁剪（Sutherland–Hodgman），主相机、阴影与线框共用视锥判定
+- 像素中心采样、左上规则（Top-left rule）、重心插值与 **z-buffer 深度测试**
 - **透视校正插值**（顶点属性除以 w 再归一化）
 - 根据屏幕空间有向面积进行背面剔除
 
@@ -278,7 +282,7 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 
 分项时间均为毫秒。阴影包含光照参数准备和缓存检查或重建，主趟含相机设置、清屏和绘制，后处理含深度可视化和降采样。前三项合计为渲染耗时。显示单列统计补行、操作栏合成和 GDI 提交。按 `P` 或 `H` 只更新界面，不触发场景渲染。
 
-在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 14 项测试，无需打开交互窗口。其中两个 GDI 测试只在 Windows 构建。
+在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 17 项测试，无需打开交互窗口。其中两个 GDI 测试只在 Windows 构建。
 
 - `viewer.orbit_camera` 验证相机旋转、极点保护、缩放和通过真实投影矩阵得到的平移像素数。
 - `viewer.camera_input` 重放点按、长按、反向组合键、加速、自动环绕和手动接管，检查长帧位移上限。
@@ -288,14 +292,37 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 - `viewer.frame` 在 Windows 上用 GDI 内存位图检查行对齐、颜色、方向和留边。
 - `viewer.overlay` 用内存位图检查高 DPI 与紧凑布局的按钮命中、帮助遮挡和隐藏后的纯画面。
 - `renderer.context` 检查跨帧容量复用、清屏、阴影图失效及各视图与独立渲染的逐字节一致性。
+- `renderer.frustum` 验证近、远与四个侧面，检查偏移视口、相机后方顶点、正交阴影、九顶点裁剪和退化接触。
+- `renderer.coverage` 对比相邻三角形的独立遮罩和两种提交顺序。64×64 的方形应覆盖 4,096 个像素，重叠、漏绘和变色均为 0。近、远面同时截断共享边时，另按列核对遮罩和深度。
+- `renderer.interpolation` 直接用原始齐次坐标反求像素权重，核对深度、属性和缩放不变性。
 - `renderer.pass_matrices` 用已知坐标检验两种投影、视口、非法输入与相机和光源交错调用。
 - `renderer.sessions` 在同一只读场景上并行运行两个会话，逐字节对照串行生成的 256 帧颜色和附加深度结果。
 - `renderer.api` 对照七种模式的新旧入口，验证图像所有权、场景副本和非法相机请求对缓存的影响。
-- `renderer.asset_loader` 用小型自制素材验证相对路径、贴图共享、引用释放、失败重试和场景隔离。
+- `renderer.asset_loader` 用小型自制素材验证相对路径、贴图共享、引用释放、失败重试、场景隔离和强制棋盘格。
 - `renderer.tangent_frame` 用已知方向和独立的矩阵求逆解检查切线标架，覆盖镜像、剪切、绕序、尺度变化与退化回退。
 - `renderer.phong_normals` 生成小型 OBJ、MTL 和 TGA，检查同一着色器切换材质、贴图空间、缺失 UV 和法线贴图开关时的光照结果。
 
 在键鼠交互版本中，Windows 的 Debug 和 Release 均通过 7 项测试。实际窗口另检查了自动环绕接管、按钮点选、鼠标拖动、全屏与帮助的退出顺序。26 张固定机位截图与同参数的命令行 PNG 逐字节一致，复现方法见[截图对照](docs/demo.md#对照预览截图与命令行结果)。
+
+### 验证共享边和裁剪
+
+在 Windows 的开发者 PowerShell 里完成上面的 CMake 构建后，在仓库根目录运行以下命令。几何用例直接提交齐次坐标，无需下载素材或参考图。
+
+```powershell
+ctest --test-dir build/cmake-vs -C Release -R "renderer[.](frustum|coverage|interpolation|asset_loader)|viewer[.]render_debug" --output-on-failure
+```
+
+[裁剪与覆盖测试](tests/rasterization_test.cpp) 把 64×64 的方形分为两个等深异色三角形。下图每排从左到右依次为先红后蓝、先蓝后红、两张图的像素差异，黄色代表颜色有变化。
+
+**修复前**，对角线上的 64 个像素取决于提交顺序。
+
+![修复前共享边上的黄色差异线](docs/coverage-before.png)
+
+**修复后**，换序差异为 0。再单独检查遮罩并集和交集，可以同时排除裂缝和重复命中。
+
+![修复后换序差异为零](docs/coverage-after.png)
+
+对于位于远面 100 之外的三角形，128×128 的 Flat 输出从 1,058 个非背景像素降到 0，与线框一致。用 256×192 的洛天依模型和 `--mmd --ssaa 1` 检查 `--checker`，开启后有 3,662 个颜色像素变化，深度图保持一致。详见[复现步骤](docs/demo.md#光栅化回归)。
 
 ### 复测渲染性能
 
@@ -393,7 +420,7 @@ renderer
 | `--no-normal-map` | 关闭法线贴图 | 开启 |
 | `--no-spec` | 关闭高光 | 开启 |
 | `--shininess <值>` | 覆盖材质的高光指数 `Ns` | 用材质值 |
-| `--checker` | 强制使用程序化棋盘格作为漫反射贴图 | 关 |
+| `--checker` | 给 UV 完整的面强制使用棋盘格，覆盖材质和模型漫反射贴图，保留法线与高光 | 关 |
 | `--mmd` | 环境光设为 `0.62`，关闭高光、阴影和背面剔除 | 无参数运行时启用 |
 
 ### 相机
@@ -475,13 +502,13 @@ renderer
 但直接乘 `M` 会把法线也一起压扁，方向恰好错反。只有 `M` 是正交变换（纯旋转）时两者才相等。
 （见 `model.cpp: transform()`，复用了 `geometry.h` 里的 `invert_transpose()`。）
 
-### 5. 近平面裁剪 —— `our_gl.cpp: clip_against_near_plane()`
+### 5. 六面齐次裁剪 —— `clip_to_frustum()`
 
-当前只显式裁剪近平面，屏幕包围盒限制了画布外的像素遍历范围。
-这不等同于完整的六平面视锥裁剪。优先处理近平面，是因为顶点越过相机后，
-`w` 可能为零或负数，直接进行透视除法会产生异常投影。
+透视除法前，[clip_space.h](Project1/clip_space.h) 用 `w ± z`、`w ± x`、`w ± y` 六个值判断可见性。
+每一项都应非负。以远面为例，`w - z < 0` 表示顶点太远，即使它投影在画面中心也应裁掉。
 
-近平面在 NDC 里是 `z/w = -1`，即 `z + w = 0`，于是判据就是 `d(v) = v.z + v.w ≥ 0`。
+[实体管线](Project1/our_gl.cpp) 依次用六个面裁凸多边形。面上的点只保留一次，边两端严格异号时才求交。
+每次最多多出一个顶点，因此两个固定长度的数组各容纳 9 个顶点即可。最后用三角扇拆成至多 7 个三角形。
 
 裁剪会产生新顶点，因此还需要保留属性插值所需的信息。本项目为新顶点保存其在原三角形中的
 重心坐标，光栅化时再将权重换算回原三角形。这样，着色器可以继续使用原来的顶点属性，
@@ -494,13 +521,14 @@ renderer
 
 ### 7. 光栅化 —— `our_gl.cpp: rasterize_sub_triangle()`
 
-遍历三角形的屏幕包围盒（与画布求交，顺带完成上下左右的裁剪），
-对每个像素中心算重心坐标；任一分量为负说明落在三角形外。
+包围盒与画布相交后，遍历候选像素中心 `(x+0.5, y+0.5)`。三条有向边的面积都为正时，点在内部。
+点恰好落在边上时用**左上规则**决定归属。屏幕 Y 向上，按逆时针看，向下的边和向左的水平边包含边界。
+相邻三角形对共享边采用同一端点顺序求值，再按方向取符号，确保只有一侧接收边上的样本。
 
 **背面剔除**：屏幕空间有向面积为负即视为背面。对封闭模型来说背面本来就会被正面挡住，
 提前剔除可以减少后续计算，实际收益取决于模型和观察方向。
 
-**深度测试**：z 值更小者胜出，写入 z-buffer 和颜色缓冲。
+**深度测试**只让 z 严格更小的片元进入着色。`fragment` 接受后才写深度和可用的颜色附件。完全重合的等深面仍保留先写者。
 
 ### 8. 透视校正插值
 
@@ -594,7 +622,8 @@ Project1/
 ├── render_context.h   单会话的工作区、阴影缓存和分项计时
 ├── render_target.h    颜色与深度附件，成员函数实现在 our_gl.cpp
 ├── pass_matrices.* 观察、投影与视口矩阵的构造和逐趟传递
-├── our_gl.h/cpp    IShader、近平面裁剪、光栅化、深度测试与图像处理
+├── clip_space.h    主相机、阴影和线框共用的六面判定与边求交
+├── our_gl.h/cpp    IShader、多边形裁剪、光栅化、深度测试与图像处理
 ├── shaders.h/cpp   具体着色器 Depth / Flat / Gouraud / Phong / Debug
 ├── wireframe.cpp   线段齐次裁剪、屏幕投影与整数 Bresenham 画线
 └── main.cpp        命令行解析、离线导出和早期画线示例
@@ -647,7 +676,7 @@ int main() {
 
 `main.cpp` 保留了 `line1`、`line2`、`line3` 三个教学版本，依次演示固定步长采样、以 x 为参数和交换主轴。
 离线程序与预览器都经 `Renderer::render` 调用 `wireframe.cpp` 中的整数 Bresenham 实现。
-每条边先在齐次空间与六个视锥面求交，再做透视除法。实体三角形仍只显式裁剪近平面。
+线框和实体使用相同的六个齐次裁剪面。线框只缩短原始边，裁剪产生的切口和三角扇对角线不会被画出来。
 
 ---
 

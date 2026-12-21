@@ -68,6 +68,46 @@ namespace {
         check(next.diffuse(0, {}) == vec3{0, 0, 1} && loader.stats().texture_decodes == 4, "expired entry");
     }
 
+    void check_checker() {
+        // 同一加载器交替加载，强制棋盘格必须局限于这一个模型的漫反射通道。
+        AssetLoader loader;
+        const auto plain = loader.load_model(mesh);
+        const auto forced = loader.load_model(mesh, true);
+        const vec2 light{1.0 / 32, 3.0 / 32}, dark{1.0 / 32, 1.0 / 32};
+        const auto check_pattern = [&](const Model& model, int face) {
+            check(model.valid() && model.nfaces() > face, "checker fixture");
+            check(norm(model.diffuse(face, light) - vec3{217, 217, 217} / 255) < 1e-12 &&
+                  norm(model.diffuse(face, dark) - vec3{77, 89, 115} / 255) < 1e-12,
+                  "forced checker did not override diffuse");
+        };
+        check_pattern(forced, 0);
+        check_pattern(forced, 1);
+        check(plain.diffuse(0, light) == vec3{1, 0, 0} && plain.diffuse(1, light) == vec3{0, 1, 0},
+              "checker leaked to another model");
+        check(forced.normal_map(0).texture == plain.normal_map(0).texture &&
+              forced.specular(0, light) == plain.specular(0, light), "checker replaced other maps");
+
+        write_file("asset-fixture/constant.mtl", "newmtl painted\nKd 0.25 0.50 0.75\n");
+        write_file("asset-fixture/constant.obj", "mtllib constant.mtl\n" + triangle + "f 1/1 2 3/3\n");
+        const auto mixed = loader.load_model("asset-fixture/constant.obj", true);
+        check_pattern(mixed, 0);
+        check(mixed.nfaces() == 2 && mixed.diffuse(1, light) == vec3{0.25, 0.5, 0.75},
+              "checker should preserve a face missing UVs");
+        write_file("asset-fixture/mapped.obj", triangle);
+        write_map("asset-fixture/mapped_diffuse.tga", {0, 0, 255, 255, 3});
+        const auto mapped = loader.load_model("asset-fixture/mapped.obj");
+        check(mapped.valid() && mapped.diffuse(0, light) == vec3{1, 0, 0}, "convention fixture");
+        check_pattern(loader.load_model("asset-fixture/mapped.obj", true), 0);
+
+        // 没有任何基色来源时，完整 UV 自动启用棋盘格。没有 vt 的模型不能凭空补出 UV。
+        write_file("asset-fixture/bare.obj", triangle);
+        check_pattern(loader.load_model("asset-fixture/bare.obj"), 0);
+        write_file("asset-fixture/no-uv.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+        const auto no_uv = loader.load_model("asset-fixture/no-uv.obj", true);
+        check(no_uv.valid() && no_uv.nfaces() == 1 && no_uv.diffuse(0, {}) == vec3{0.75, 0.75, 0.75},
+              "checker must not invent UVs");
+    }
+
     void check_recovery() {
         // 空文件只触发 TGA 头部读取失败。修复同一路径后应重新尝试解码。
         const std::string file = "asset-fixture/retry.obj";
@@ -98,6 +138,7 @@ namespace {
 
 int main() try {
     make_fixture();
+    check_checker();
     check_sharing();
     check_recovery();
     return 0;

@@ -32,6 +32,7 @@ set(TINYRENDERER_LIB_SOURCES
 
 set(TINYRENDERER_HEADERS
     Project1/asset_loader.h
+    Project1/clip_space.h
     Project1/geometry.h
     Project1/image_io.h
     Project1/model.h
@@ -122,6 +123,13 @@ if(BUILD_TESTING)
     add_executable(pass_matrices_test tests/pass_matrices_test.cpp)
     target_link_libraries(pass_matrices_test PRIVATE tinyrenderer_lib)
     add_test(NAME renderer.pass_matrices COMMAND pass_matrices_test)
+
+    # 直接提交裁剪坐标，分别定位视锥、共享边和插值错误，不依赖外部素材或窗口。
+    add_executable(rasterization_test tests/rasterization_test.cpp)
+    target_link_libraries(rasterization_test PRIVATE tinyrenderer_lib)
+    add_test(NAME renderer.frustum COMMAND rasterization_test frustum)
+    add_test(NAME renderer.coverage COMMAND rasterization_test coverage)
+    add_test(NAME renderer.interpolation COMMAND rasterization_test interpolation)
 
     add_executable(asset_loader_test tests/asset_loader_test.cpp)
     target_link_libraries(asset_loader_test PRIVATE tinyrenderer_lib)
