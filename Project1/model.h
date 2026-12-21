@@ -47,13 +47,13 @@ class Model {
     // 很多经典模型（tinyrenderer 素材集就是如此）不写 MTL，而是把贴图按
     // "<模型名>_diffuse.tga" 这样的后缀约定放在同目录。这三张是按约定找到的
     // 模型级贴图，优先级低于材质自带的 map_*。
-    Texture map_diffuse;
-    Texture map_normal;
-    Texture map_spec;
-    bool    normal_map_is_tangent = true; // "_nm_tangent" 为切线空间，"_nm" 为世界/物体空间
+    Texture map_diffuse;    // 漫反射贴图
+	Texture map_normal;     // 法线贴图（切线空间）
+	Texture map_spec;       // 高光贴图（单通道灰度）
+    bool normal_map_is_tangent = true; // "_nm_tangent" 为切线空间，"_nm" 为世界/物体空间
 
     std::string model_name;   // 便于日志区分多模型场景中的各个部件
-    bool        ok = false;   // 是否成功加载到有效几何
+    bool ok = false;   // 是否成功加载到有效几何
 
     // 供构造函数使用的内部步骤
     void load_material_lib(const std::string& mtl_path, const std::string& base_dir);
@@ -67,10 +67,11 @@ public:
 
     // 程序化生成一块朝上的矩形地板（用来接住阴影，并给场景一个空间参照）。
     // center 给出地板中心，half_size 是半边长，纹理坐标铺满 [0,1]²。
-    static Model make_floor(vec3 center, double half_size, int checker_squares);
+    static Model make_background(vec3 center, double half_size, int checker_squares);
 
     bool valid() const { return ok; }
     const std::string& name() const { return model_name; }
+
 
     // 数量查询
     int nverts()     const; // 顶点坐标数量

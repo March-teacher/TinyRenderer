@@ -1,5 +1,6 @@
 #include <iostream>
 #include <cstring>
+#include <filesystem>
 #include <stdexcept>
 #include "tgaimage.h"
 
@@ -27,7 +28,8 @@ void TGAImage::reset_rgb(int width, int height, TGAColor background) {
 
 bool TGAImage::read_tga_file(const std::string filename) {
     std::ifstream in;
-    in.open(filename, std::ios::binary);
+    in.open(std::filesystem::path(std::u8string(filename.begin(), filename.end())),
+            std::ios::binary);
     if (!in.is_open()) {
         std::cerr << "can't open file " << filename << "\n";
         return false;
@@ -69,9 +71,9 @@ bool TGAImage::read_tga_file(const std::string filename) {
     }
     // TGA 的图像原点可以在左下或左上，也可以左右镜像。
     // 为了让后续渲染逻辑只面对一种内部行序，读取后统一到"第 0 行在顶部"。
-    if (!(header.imagedescriptor & 0x20))
+    if (!(header.imagedescriptor & 0x20))           // 检测第五位
         flip_vertically();
-    if (header.imagedescriptor & 0x10)
+	if (header.imagedescriptor & 0x10)              // 检测第四位
         flip_horizontally();
     std::cerr << w << "x" << h << "/" << bpp * 8 << "\n";
     return true;
@@ -135,8 +137,10 @@ bool TGAImage::write_tga_file(const std::string filename, const bool vflip, cons
     constexpr std::uint8_t developer_area_ref[4] = { 0, 0, 0, 0 };
     constexpr std::uint8_t extension_area_ref[4] = { 0, 0, 0, 0 };
     constexpr std::uint8_t footer[18] = { 'T','R','U','E','V','I','S','I','O','N','-','X','F','I','L','E','.','\0' };
+
     std::ofstream out;
-    out.open(filename, std::ios::binary);
+    out.open(std::filesystem::path(std::u8string(filename.begin(), filename.end())),
+             std::ios::binary);
     if (!out.is_open()) {
         std::cerr << "can't open file " << filename << "\n";
         return false;

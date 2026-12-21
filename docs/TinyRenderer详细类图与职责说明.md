@@ -58,7 +58,7 @@ class Model {
   -bool normal_map_is_tangent
   -string model_name
   -bool ok
-  +make_floor(center, half_size, squares)$ Model
+  +make_background(center, half_size, squares)$ Model
   +vert(...) vec3
   +uv(...) vec2
   +normal(...) vec3
@@ -305,7 +305,7 @@ class Model {
   -discover_textures_by_convention(path) void
   -generate_smooth_normals() void
   +Model(filename, force_checker)
-  +make_floor(...)$ Model
+  +make_background(...)$ Model
   +valid() bool
   +nverts() int
   +nfaces() int

@@ -1,4 +1,4 @@
-#pragma once
+#pragma once  // 防止头文件被反复包含
 // ─────────────────────────────────────────────────────────────────────────────
 // scene —— 场景组装与渲染流程编排
 //
@@ -21,8 +21,8 @@
 
 // 一次渲染的全部可调参数，基本与命令行选项一一对应
 struct RenderOptions {
-    int  width  = 800;
-    int  height = 800;
+    int  width  = 1920;
+    int  height = 1080;
     int  ssaa   = 2;                       // 超采样倍率（1 = 关闭抗锯齿）
 
     ShaderMode mode = ShaderMode::Phong;

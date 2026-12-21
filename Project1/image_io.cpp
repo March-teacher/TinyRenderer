@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cctype>
 #include <algorithm>
+#include <filesystem>
 #include "image_io.h"
 
 namespace {
@@ -160,7 +161,9 @@ bool write_png_file(const TGAImage& image, const std::string& filename) {
     // IEND：空的结束标记
     push_chunk(png, "IEND", {});
 
-    std::ofstream out(filename, std::ios::binary);
+    std::ofstream out(
+        std::filesystem::path(std::u8string(filename.begin(), filename.end())),
+        std::ios::binary);
     if (!out.is_open()) {
         std::cerr << "write_png_file: 无法打开输出文件 " << filename << std::endl;
         return false;

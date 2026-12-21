@@ -4,6 +4,7 @@
 // 命令行与预览窗口都通过 Scene::render 选择线框或实体管线。
 // ─────────────────────────────────────────────────────────────────────────────
 #include <cmath>
+#include <cwchar>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -75,6 +76,7 @@ namespace {
     // 而我们已经把控制台切到 UTF-8，直接打印含中文路径的 argv[0] 会显示成乱码。
     void print_usage() {
         const char* exe = "renderer";
+        const RenderOptions defaults; // 帮助和实际渲染从同一处读取默认尺寸与采样倍率。
         std::cout <<
             "TinyRenderer —— 从零实现的软件光栅化渲染器\n"
             "\n"
@@ -84,9 +86,9 @@ namespace {
             "\n"
             "输出:\n"
             "  -o, --output <文件>     输出图片，按后缀选择 .png 或 .tga（默认 output.png）\n"
-            "  -w, --width  <像素>     图像宽度（默认 800）\n"
-            "  -H, --height <像素>     图像高度（默认 800）\n"
-            "      --ssaa <1..4>       超采样抗锯齿倍率（默认 2，设为 1 即关闭）\n"
+            "  -w, --width  <像素>     图像宽度（默认 " << defaults.width << "）\n"
+            "  -H, --height <像素>     图像高度（默认 " << defaults.height << "）\n"
+            "      --ssaa <1..4>       超采样抗锯齿倍率（默认 " << defaults.ssaa << "，设为 1 即关闭）\n"
             "      --dump-depth <文件> 额外输出一张深度缓冲可视化图\n"
             "\n"
             "着色:\n"
@@ -149,7 +151,7 @@ namespace {
 
 } // namespace
 
-int main(int argc, char** argv) {
+static int renderer_main(int argc, char** argv) {
 #ifdef _WIN32
     // 源码和字符串常量都是 UTF-8（编译时带 /utf-8），而 Windows 控制台默认是
     // 本地代码页（简体中文环境下是 GBK），不改的话所有中文提示都会变成乱码。
@@ -273,3 +275,41 @@ int main(int argc, char** argv) {
 
     return 0;
 }
+
+#ifdef _WIN32
+namespace {
+    std::string wide_to_utf8(const wchar_t* value) {
+        if (!value) return {};
+        const int wide_length = static_cast<int>(std::wcslen(value));
+        if (wide_length == 0) return {};
+
+        const int byte_count = WideCharToMultiByte(
+            CP_UTF8, WC_ERR_INVALID_CHARS, value, wide_length, nullptr, 0, nullptr, nullptr);
+        if (byte_count <= 0) return {};
+
+        std::string result(static_cast<std::size_t>(byte_count), '\0');
+        WideCharToMultiByte(
+            CP_UTF8, WC_ERR_INVALID_CHARS, value, wide_length,
+            result.data(), byte_count, nullptr, nullptr);
+        return result;
+    }
+}
+
+int wmain(int argc, wchar_t** wide_argv) {
+    std::vector<std::string> utf8_args;
+    utf8_args.reserve(static_cast<std::size_t>(argc));
+    for (int i = 0; i < argc; i++)
+        utf8_args.push_back(wide_to_utf8(wide_argv[i]));
+
+    std::vector<char*> argv;
+    argv.reserve(utf8_args.size());
+    for (std::string& arg : utf8_args)
+        argv.push_back(arg.data());
+
+    return renderer_main(argc, argv.data());
+}
+#else
+int main(int argc, char** argv) {
+    return renderer_main(argc, argv);
+}
+#endif

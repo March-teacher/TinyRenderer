@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <filesystem>
 #include "model.h"
 
 namespace {
@@ -27,7 +28,7 @@ namespace {
     void parse_face_token(const std::string& token,
                           const int nv, const int nvt, const int nvn,
                           int& out_v, int& out_vt, int& out_vn) {
-        const std::size_t s1 = token.find('/');
+        const std::size_t s1 = token.find('/');         // 找到第一个 / 位置
         const std::size_t s2 = (s1 == std::string::npos) ? std::string::npos
                                                           : token.find('/', s1 + 1);
 
@@ -74,7 +75,8 @@ namespace {
     }
 
     bool file_exists(const std::string& path) {
-        std::ifstream f(path, std::ios::binary);
+        std::ifstream f(std::filesystem::path(std::u8string(path.begin(), path.end())),
+                        std::ios::binary);
         return f.good();
     }
 
@@ -108,7 +110,7 @@ namespace {
 // MTL 材质库解析
 // ─────────────────────────────────────────────────────────────────────────────
 void Model::load_material_lib(const std::string& mtl_path, const std::string& base_dir) {
-    std::ifstream in(mtl_path);
+    std::ifstream in(std::filesystem::path(std::u8string(mtl_path.begin(), mtl_path.end())));
     if (in.fail()) {
         std::cerr << "  [警告] 打不开材质库 " << mtl_path << "，将使用默认材质" << std::endl;
         return;
@@ -117,10 +119,10 @@ void Model::load_material_lib(const std::string& mtl_path, const std::string& ba
     Material* cur = nullptr;  // 指向当前正在填充的材质
     std::string line;
     while (std::getline(in, line)) {
-        const std::string t = trim(line);
-        if (t.empty() || t[0] == '#') continue;
+        const std::string t = trim(line);            // 去除行首尾空白
+        if (t.empty() || t[0] == '#') continue;      // 跳过无效行
 
-        std::istringstream iss(t);
+		std::istringstream iss(t);                   // 提取每行的第一个单词作为关键字
         std::string key;
         iss >> key;
 
@@ -132,17 +134,23 @@ void Model::load_material_lib(const std::string& mtl_path, const std::string& ba
             cur = &materials.back();
         } else if (!cur) {
             continue; // newmtl 之前出现的内容一律忽略
-        } else if (key == "Kd") {
+		}
+		else if (key == "Kd") {       // 漫反射基色
             iss >> cur->Kd.x >> cur->Kd.y >> cur->Kd.z;
-        } else if (key == "Ks") {
+		}
+		else if (key == "Ks") {       // 高光颜色
             iss >> cur->Ks.x >> cur->Ks.y >> cur->Ks.z;
-        } else if (key == "Ns") {
+		}
+		else if (key == "Ns") {       // 高光指数
             iss >> cur->Ns;
-        } else if (key == "map_Kd") {
+		}
+		else if (key == "map_Kd") {       // 漫反射贴图
             cur->map_Kd.load(resolve_relative(base_dir, last_token(t.substr(key.size()))));
-        } else if (key == "map_Ks") {
+		}
+		else if (key == "map_Ks") {       // 高光贴图
             cur->map_Ks.load(resolve_relative(base_dir, last_token(t.substr(key.size()))));
-        } else if (key == "map_Bump" || key == "map_bump" || key == "bump" || key == "norm") {
+		}
+		else if (key == "map_Bump" || key == "map_bump" || key == "bump" || key == "norm") {      // 法线贴图（切线空间）
             cur->map_bump.load(resolve_relative(base_dir, last_token(t.substr(key.size()))));
         }
         // 其余字段（Ka / Ke / Ni / d / illum）本渲染器暂不使用
@@ -188,6 +196,7 @@ void Model::generate_smooth_normals() {
     normals.assign(verts.size(), vec3{ 0, 0, 0 });
 
     for (int f = 0; f < nfaces(); f++) {
+		// 得到三个顶点的坐标索引，计算叉积得到面法线（未归一化）
         const int ia = face_vrt[f * 3 + 0];
         const int ib = face_vrt[f * 3 + 1];
         const int ic = face_vrt[f * 3 + 2];
@@ -213,38 +222,39 @@ Model::Model(const std::string& filename, const bool force_checker) {
     model_name = stem_of(filename);
 
     std::ifstream in;
-    in.open(filename, std::ifstream::in);
+    in.open(std::filesystem::path(std::u8string(filename.begin(), filename.end())),
+            std::ifstream::in);
     if (in.fail()) {
         std::cerr << "[错误] 打不开模型文件: " << filename << std::endl;
         return;
     }
 
-    const std::string base_dir = dir_of(filename);
+	const std::string base_dir = dir_of(filename);      // OBJ 文件所在目录，用于解析相对路径
     int current_material = -1;   // usemtl 设定的"当前材质"，之后解析出的面都归它
-    bool any_face_has_normal = false;
+	bool any_face_has_normal = false;       // OBJ 文件里是否有任何面带法线索引
 
+	// 逐行解析 OBJ 文件
     std::string line;
-    while (!in.eof()) {
-        std::getline(in, line);
-        std::istringstream iss(line.c_str());
-        char trash;
+    while (std::getline(in, line)) {
+        std::istringstream iss(line.c_str());   // 行内解析
+		char trash;         // 用于丢弃不需要的字符（例如 "v"、"vt"、"vn"、"f" 等关键字）
 
         if (!line.compare(0, 2, "v ")) {
-            // ── 顶点坐标：读取 x y z，忽略可选的第四分量 w ──
+            // ── 顶点坐标（格式：v x y z [w]）：读取 x y z，忽略可选的第四分量 w ──
             iss >> trash;
             vec3 v;
             for (int i : {0, 1, 2}) iss >> v[i];
             verts.push_back(v);
 
         } else if (!line.compare(0, 3, "vt ")) {
-            // ── 纹理坐标：读取 u v，忽略可选的第三分量 w ──
+            // ── 纹理坐标（格式：vt u v [w]）：读取 u v，忽略可选的第三分量 w ──
             iss >> trash >> trash; // 跳过 "vt"
             vec2 uv;
             for (int i : {0, 1}) iss >> uv[i];
             tex_coords.push_back(uv);
 
         } else if (!line.compare(0, 3, "vn ")) {
-            // ── 顶点法线：读取 x y z；OBJ 不保证法线已归一化 ──
+            // ── 顶点法线（格式：vn x y z）：读取 x y z；OBJ 不保证法线已归一化 ──
             iss >> trash >> trash; // 跳过 "vn"
             vec3 n;
             for (int i : {0, 1, 2}) iss >> n[i];
@@ -259,8 +269,7 @@ Model::Model(const std::string& filename, const bool force_checker) {
             while (iss >> token) {
                 if (token[0] == '#') break; // 行内注释
                 int iv, ivt, ivn;
-                parse_face_token(token, nverts(), ntexcoords(), nnormals(),
-                                 iv, ivt, ivn);
+                parse_face_token(token, nverts(), ntexcoords(), nnormals(), iv, ivt, ivn);
                 if (iv == -1) {
                     std::cerr << "[错误] 非法的 obj 面索引: " << token << std::endl;
                     return;
@@ -297,8 +306,7 @@ Model::Model(const std::string& filename, const bool force_checker) {
             while (iss >> token) {
                 if (token[0] == '#') break;
                 int iv, ivt, ivn;
-                parse_face_token(token, nverts(), ntexcoords(), nnormals(),
-                                 iv, ivt, ivn);
+                parse_face_token(token, nverts(), ntexcoords(), nnormals(), iv, ivt, ivn);
                 if (iv == -1) {
                     std::cerr << "[错误] 非法的 obj 线段索引: " << token << std::endl;
                     return;
@@ -382,15 +390,15 @@ Model::Model(const std::string& filename, const bool force_checker) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 程序化地板
+// 程序化背景
 //
 // 一块朝上（法线 +Y）的正方形，由两个三角形拼成。它有两个作用：
 //   1. 承接阴影 —— 没有接受体的话，阴影贴图算得再准也看不见；
 //   2. 提供空间参照 —— 棋盘格向远处的收缩能直观体现"这是透视投影不是正交投影"。
 // ─────────────────────────────────────────────────────────────────────────────
-Model Model::make_floor(const vec3 center, const double half_size, const int checker_squares) {
+Model Model::make_background(const vec3 center, const double half_size, const int checker_squares) {
     Model m;
-    m.model_name = "floor";
+    m.model_name = "background";
 
     // 四个角，从上往下看呈逆时针排列，使叉乘得到的面法线朝上（+Y）
     m.verts = {
@@ -525,6 +533,7 @@ vec3 Model::sample_normal_map(const int iface, const vec2& uv) const {
 // ─────────────────────────────────────────────────────────────────────────────
 // 空间变换
 // ─────────────────────────────────────────────────────────────────────────────
+// 包围盒计算
 void Model::bbox(vec3& vmin, vec3& vmax) const {
     if (verts.empty()) { vmin = vmax = vec3{}; return; }
     vmin = vmax = verts[0];

@@ -76,7 +76,7 @@ void Scene::add_floor() {
     // 地板尺寸取场景水平跨度的 2.5 倍，既能接住阴影又不会大到抢镜
     const double span = std::max({ vmax.x - vmin.x, vmax.z - vmin.z, 1e-3 });
     geometry_changed();
-    models_.push_back(Model::make_floor(c, span * 1.25, 10));
+    models_.push_back(Model::make_background(c, span * 1.25, 10));
 }
 
 void Scene::prepare(const RenderOptions& opt) {

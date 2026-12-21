@@ -17,6 +17,7 @@ bool Texture::load(const std::string& filename) {
     return loaded;
 }
 
+// 生成棋盘格贴图。resolution 是贴图的宽高（正方形），squares 是棋盘格的格子数。
 void Texture::make_checker(const int resolution, const int squares,
                            const vec3 color_a, const vec3 color_b) {
     image = TGAImage(resolution, resolution, TGAImage::RGB);
@@ -37,6 +38,7 @@ void Texture::make_checker(const int resolution, const int squares,
     loaded = true;
 }
 
+// 双线性采样，返回归一化到 [0,1] 的 RGB。
 vec3 Texture::sample(const vec2& uv) const {
     if (!loaded) return { 1, 0, 1 }; // 洋红：约定俗成的"贴图缺失"色
 
@@ -44,7 +46,7 @@ vec3 Texture::sample(const vec2& uv) const {
 
     // ── 双线性插值 ────────────────────────────────────────────────────────
     // 纹素的颜色值代表其"中心"处的采样，中心位于整数坐标 + 0.5，
-    // 所以先减去 0.5 换算到"以纹素中心为格点"的坐标系，再取整数部分和小数部分。
+    // 所以先减去 0.5 换算到"以纹素中心为格点"的坐标系（纹素中心对齐），再取整数部分和小数部分。
     // 漏掉这个 -0.5 会让贴图整体偏移半个纹素（放大后肉眼可辨）。
     const double x = uv.x * w - 0.5;
     // TGAImage::read_tga_file 会把不同 TGA 原点统一成“第 0 行在图像顶部”，
@@ -76,11 +78,13 @@ vec3 Texture::sample(const vec2& uv) const {
     return bottom * (1 - ty) + top * ty;
 }
 
+// 单通道采样（高光贴图只需要一个强度值），取 R 通道，范围 [0,1]。
 double Texture::sample_gray(const vec2& uv) const {
     if (!loaded) return 0;
     return sample(uv).x;
 }
 
+// 法线贴图采样，返回归一化到 [0,1] 的 RGB。
 vec3 Texture::sample_normal(const vec2& uv) const {
     if (!loaded) return { 0, 0, 1 }; // 缺失时返回"不做扰动"的默认切线空间法线
     // 颜色 [0,1] → 法线分量 [-1,1]。贴图里 z 分量普遍接近 1（偏蓝），

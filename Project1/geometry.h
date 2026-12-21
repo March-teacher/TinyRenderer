@@ -31,9 +31,9 @@ template<int n> struct vec {
 //   1. 计算两个方向夹角的余弦，如 n·l 得到漫反射强度；
 //   2. 矩阵乘向量时，一行矩阵与一个向量做点积。
 template<int n> double operator*(const vec<n>& lhs, const vec<n>& rhs) {
-    double ret = 0;                         // N.B. Do not ever, ever use such for loops! They are highly confusing.
-    for (int i = n; i--; ret += lhs[i] * rhs[i]); // Here I used them as a tribute to old-school game programmers fighting for every CPU cycle.
-    return ret;                             // Once upon a time reverse loops were faster than the normal ones, it is not the case anymore.
+    double ret = 0;
+    for (int i = n; i--; ret += lhs[i] * rhs[i]);
+    return ret;
 }
 
 // 向量加减和数乘都是逐分量运算。写成运算符后，渲染代码里可以保留数学公式的样子，
@@ -71,6 +71,7 @@ template<int n> std::ostream& operator<<(std::ostream& out, const vec<n>& v) {
     return out;
 }
 
+// 特化的2，3，4维向量，提供 x/y/z/w 成员变量，方便书写和阅读。
 template<> struct vec<2> {
     double x = 0, y = 0;
     double& operator[](const int i) { assert(i >= 0 && i < 2); return i ? y : x; }
@@ -91,6 +92,7 @@ template<> struct vec<4> {
     vec<3> xyz() const { return { x, y, z }; }
 };
 
+// 为特化的 vec<2/3/4> 起别名，方便书写。
 typedef vec<2> vec2;
 typedef vec<3> vec3;
 typedef vec<4> vec4;
@@ -106,7 +108,7 @@ template<int n> vec<n> normalized(const vec<n>& v) {
 }
 
 // 三维叉积：返回同时垂直于 v1 和 v2 的向量。
-// 常见用途是由三角形两条边求面法线，方向由右手定则决定。
+// 常见用途是由三角形两条边求面法线，方向由右手定则决定。 新向量的长度等于原两向量张成的平行四边形面积。
 inline vec3 cross(const vec3& v1, const vec3& v2) {
     return { v1.y * v2.z - v1.z * v2.y, v1.z * v2.x - v1.x * v2.z, v1.x * v2.y - v1.y * v2.x };
 }
@@ -118,6 +120,7 @@ inline vec3 cross(const vec3& v1, const vec3& v2) {
 
 // 升维：把低维向量放进高维向量的前几个分量，其余分量填 fill
 template<int n1, int n2> vec<n1> embed(const vec<n2>& v, const double fill = 1) {
+	// C++11 静态断言 编译期检查：n1 必须大于等于 n2，否则会越界访问 v。
     static_assert(n1 >= n2, "embed 只能升维");
     vec<n1> ret;
     for (int i = n1; i--; ret[i] = (i < n2 ? v[i] : fill));
@@ -139,6 +142,7 @@ template<int n> struct dt;
 //   mat<4,4> 负责空间变换；
 //   mat<3,3> / mat<2,3> 常用来按列保存三角形三个顶点的属性。
 template<int nrows, int ncols> struct mat {
+	// 矩阵由 nrows 个行向量组成，每个行向量有 ncols 个分量。
     vec<ncols> rows[nrows] = { {} };
 
     vec<ncols>& operator[] (const int idx) { assert(idx >= 0 && idx < nrows); return rows[idx]; }
@@ -160,11 +164,13 @@ template<int nrows, int ncols> struct mat {
         return ret;
     }
 
+	// 设置第 idx 列为向量 v。注意这里是按列赋值，而矩阵内部是按行存储的。
     void set_col(const int idx, const vec<nrows>& v) {
         assert(idx >= 0 && idx < ncols);
         for (int i = nrows; i--; rows[i][idx] = v[i]);
     }
 
+	// 行列式。递归求解，复杂度 O(n!)，只适合 n <= 4 的小矩阵。
     double det() const {
         return dt<ncols>::det(*this);
     }
@@ -178,10 +184,11 @@ template<int nrows, int ncols> struct mat {
         return submatrix.det() * ((row + col) % 2 ? -1 : 1);
     }
 
+    // 这里直接生成"逆矩阵的转置"，而不是先求逆再转置。
     mat<nrows, ncols> invert_transpose() const {
-        // 这里直接生成"逆矩阵的转置"，而不是先求逆再转置。
         // 对法线变换来说正好需要这个形式：normal' = inverse(transpose(M)) * normal。
-        mat<nrows, ncols> adjugate_transpose; // transpose to ease determinant computation, check the last line
+        mat<nrows, ncols> adjugate_transpose;
+        // 构建代数余子式矩阵
         for (int i = nrows; i--; )
             for (int j = ncols; j--; adjugate_transpose[i][j] = cofactor(i, j));
         return adjugate_transpose / (adjugate_transpose[0] * rows[0]);
@@ -253,7 +260,8 @@ template<int nrows, int ncols> std::ostream& operator<<(std::ostream& out, const
     return out;
 }
 
-template<int n> struct dt { // template metaprogramming to compute the determinant recursively
+// 方阵 主要用来计算行列式
+template<int n> struct dt {
     // 递归按第一行展开行列式。4x4 规模很小，教学项目用这种写法足够清楚。
     static double det(const mat<n, n>& src) {
         double ret = 0;
@@ -262,7 +270,7 @@ template<int n> struct dt { // template metaprogramming to compute the determina
     }
 };
 
-template<> struct dt<1> {   // template specialization to stop the recursion
+template<> struct dt<1> {
     // 1x1 行列式就是唯一的元素，这是递归展开的终点。
     static double det(const mat<1, 1>& src) {
         return src[0][0];

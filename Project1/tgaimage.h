@@ -16,10 +16,12 @@
 #pragma pack(push,1)
 // TGA 文件头必须严格按字节对齐，不能让编译器插入 padding。
 // 因此这里用 #pragma pack(push,1)，保证结构体布局与磁盘格式一一对应。
+// 18 字节的 TGA 文件头，后面紧跟着 id、color map、像素数据。
 struct TGAHeader {
-    std::uint8_t  idlength = 0;
-    std::uint8_t  colormaptype = 0;
-    std::uint8_t  datatypecode = 0;
+	std::uint8_t  idlength = 0;             // 图像标识符长度（0-255 字节）
+    std::uint8_t  colormaptype = 0;         // 颜色表类型
+    std::uint8_t  datatypecode = 0;         // 图像类型（图像是怎么存储的）
+    // 早期设备兼容
     std::uint16_t colormaporigin = 0;
     std::uint16_t colormaplength = 0;
     std::uint8_t  colormapdepth = 0;
@@ -27,8 +29,8 @@ struct TGAHeader {
     std::uint16_t y_origin = 0;
     std::uint16_t width = 0;
     std::uint16_t height = 0;
-    std::uint8_t  bitsperpixel = 0;
-    std::uint8_t  imagedescriptor = 0;
+    std::uint8_t  bitsperpixel = 0;         // 像素深度（每像素位数：8灰度，24 RGB，32 RGBA）
+	std::uint8_t  imagedescriptor = 0;      // 图像描述符（第 5 位：垂直翻转标志，第 4 位：水平翻转标志）
 };
 #pragma pack(pop)
 
@@ -37,7 +39,7 @@ struct TGAHeader {
 // 着色器内部通常使用 RGB 的 vec3，写入 TGAColor 时要手动调换顺序。
 struct TGAColor {
     std::uint8_t bgra[4] = { 0,0,0,0 };
-    std::uint8_t bytespp = 4;
+	std::uint8_t bytespp = 4;           // 每像素字节数，取值 1/3/4（灰度/RGB/RGBA）
     std::uint8_t& operator[](const int i) { return bgra[i]; }
     const std::uint8_t& operator[](const int i) const { return bgra[i]; }
 };
@@ -57,7 +59,7 @@ struct TGAImage {
 
     // 读写 TGA 文件。write_tga_file 默认做垂直翻转，是为了让输出文件在常见看图软件中
     // 与渲染器内部坐标显示一致；rle=true 时会使用 TGA 的简单游程压缩。
-    bool  read_tga_file(const std::string filename);
+    bool read_tga_file(const std::string filename);
     bool write_tga_file(const std::string filename, const bool vflip = true, const bool rle = true) const;
 
     // 整图翻转，主要用于处理不同图片文件的原点方向差异。
@@ -77,7 +79,7 @@ struct TGAImage {
 private:
     // RLE 是 Run-Length Encoding（游程编码）：把连续相同像素压缩成"重复次数 + 像素"。
     // TGA 的 RLE 规则很简单，适合教学项目自己实现。
-    bool   load_rle_data(std::ifstream& in);
+    bool load_rle_data(std::ifstream& in);
     bool unload_rle_data(std::ofstream& out) const;
     int w = 0, h = 0;
     std::uint8_t bpp = 0;

@@ -12,12 +12,11 @@ mat<4, 4> ViewportMatrix   = mat<4, 4>::identity();
 // ─────────────────────────────────────────────────────────────────────────────
 // 观察矩阵
 //
-// 思路：先在世界空间里为相机建立一组标准正交基 (x, y, z)，其中 z 指向相机
-// "背后"（因为约定相机沿 -z 看）。这组基构成的旋转矩阵 R 能把世界方向转换到
-// 相机方向；由于 R 是正交矩阵，其逆等于转置，所以直接把基向量按 **行** 摆放
-// 就得到了 R⁻¹。再左乘一个把 eye 平移到原点的矩阵即可。
+// 思路：先在世界空间里为相机建立一组标准正交基 (x, y, z)，其中 z 指向相机"背后"（因为约定相机沿 -z 看）。
+// 这组基构成的旋转矩阵 R 能把世界方向转换到相机方向；由于 R 是正交矩阵，其逆等于转置，所以直接把基向量按行摆放就得到了 R⁻¹。再左乘一个把 eye 平移到原点的矩阵即可。
 // ─────────────────────────────────────────────────────────────────────────────
 void lookat(const vec3& eye, const vec3& center, const vec3& up) {
+	// 建立相机坐标系的三个正交基向量
     const vec3 z = normalized(eye - center);       // 视线的反方向
     const vec3 x = normalized(cross(up, z));       // 相机的右方向
     const vec3 y = normalized(cross(z, x));        // 真正的上方向（把 up 正交化）
@@ -109,7 +108,7 @@ void RenderTarget::reset_depth_only(int width, int height) {
 
 namespace {
 
-    // 裁剪过程中的顶点：除了裁剪空间坐标，还要记住它相对于 **原三角形** 的重心坐标。
+    // 裁剪过程中的顶点：除了裁剪空间坐标，还要记住它相对于 原三角形 的重心坐标。
     //
     // 这是本文件里最值得说的一个设计。近平面裁剪会切出新的顶点，如果只保留位置，
     // 后续插值就找不回原三角形的属性了；常见做法是让裁剪器去插值所有 varying，
@@ -123,6 +122,7 @@ namespace {
         vec3 bary;  // 相对于原三角形三个顶点的重心坐标
     };
 
+    // 计算顶点到近平面的有符号距离 判断是否要裁剪
     // 近平面的隐函数：d(v) = v.z + v.w。
     // d > 0 在近平面之内（相机前方），d = 0 恰在近平面上，d < 0 需要裁掉。
     // 之所以是这个式子：NDC 的近平面是 z/w = -1，即 z + w = 0。
@@ -139,7 +139,7 @@ namespace {
         int n = 0;
         for (int i = 0; i < 3; i++) {
             const ClipVertex& cur  = in[i];
-            const ClipVertex& next = in[(i + 1) % 3];
+            const ClipVertex& next = in[(i + 1) % 3];               // 保证图形封闭性
             const double d_cur  = near_plane_distance(cur.pos);
             const double d_next = near_plane_distance(next.pos);
 
@@ -149,6 +149,7 @@ namespace {
                 // 求交点参数：沿边线性插值到 d == 0 处
                 const double t = d_cur / (d_cur - d_next);
                 ClipVertex hit;
+                // 核心 对属性的同步插值
                 hit.pos  = cur.pos  + (next.pos  - cur.pos)  * t;
                 hit.bary = cur.bary + (next.bary - cur.bary) * t;
                 out[n++] = hit;
@@ -180,6 +181,7 @@ namespace {
         if (backface_cull && area2 < 0) return;
 
         // 屏幕空间包围盒，并与画布求交——这一步顺带完成了左右上下四个面的裁剪
+		// floor 向下取整，ceil 向上取整，保证包围盒覆盖整个三角形
         int xmin = static_cast<int>(std::floor(std::min({ screen[0].x, screen[1].x, screen[2].x })));
         int xmax = static_cast<int>(std::ceil (std::max({ screen[0].x, screen[1].x, screen[2].x })));
         int ymin = static_cast<int>(std::floor(std::min({ screen[0].y, screen[1].y, screen[2].y })));
@@ -201,11 +203,12 @@ namespace {
                     signed_area2(screen[2], screen[0], p) / area2,
                     signed_area2(screen[0], screen[1], p) / area2
                 };
+
                 // 任一分量为负说明采样点落在三角形外
                 if (bc_screen.x < 0 || bc_screen.y < 0 || bc_screen.z < 0) continue;
 
                 // ── 深度插值 ──
-                // 注意这里用的是 **未经透视校正** 的 bc_screen。
+                // 注意这里用的是 未经透视校正 的 bc_screen。
                 // 因为屏幕空间中真正随 x,y 线性变化的量是 z/w，而不是 z 本身；
                 // screen[i].z 已经是除过 w 的结果，所以直接线性插值就是对的。
                 const double z = bc_screen.x * screen[0].z
@@ -289,8 +292,7 @@ void depth_to_image(const RenderTarget& target, TGAImage& out) {
     // 用 RGB 而非灰度存放，这样它能和普通渲染结果走完全相同的降采样与保存路径
     out.reset_rgb(target.w, target.h);
 
-    // 先统计有几何的像素的深度范围。直接按 [0,1] 映射的话，
-    // 模型往往只占其中很窄的一段，出来的图几乎是纯色，看不出层次。
+    // 先统计有几何的像素的深度范围。直接按 [0,1] 映射的话，模型往往只占其中很窄的一段，出来的图几乎是纯色，看不出层次。
     double dmin = RenderTarget::kFarDepth, dmax = -RenderTarget::kFarDepth;
     for (const double d : target.depth) {
         if (d >= RenderTarget::kFarDepth) continue;
@@ -306,6 +308,7 @@ void depth_to_image(const RenderTarget& target, TGAImage& out) {
             if (d >= RenderTarget::kFarDepth) continue;        // 背景保持黑色
             // 反转一下：近处亮、远处暗，更符合"离得近就更显眼"的直觉
             const double t = 1.0 - (d - dmin) / range;
+			// lround 标准四舍五入 避免static_cast截断误差
             const auto g = static_cast<std::uint8_t>(std::lround(std::clamp(t, 0.0, 1.0) * 255));
             out.set(x, y, TGAColor{ g, g, g, 255, 3 });
         }

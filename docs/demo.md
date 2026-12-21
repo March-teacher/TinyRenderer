@@ -53,7 +53,7 @@ $capture = Get-ChildItem -File .\captures\frame-*.png | Sort-Object LastWriteTim
 .\renderer.exe
 ```
 
-预期生成 `output.png`，尺寸为 800×800，使用洛天依素材和 MMD 参数预设。这个预设不加载 PMX，也不包含骨骼或动画。
+预期生成 `output.png`，尺寸为 1920×1080，使用洛天依素材和 MMD 参数预设。这个预设不加载 PMX，也不包含骨骼或动画。
 
 然后用头部和眼球展示多模型与阴影：
 
