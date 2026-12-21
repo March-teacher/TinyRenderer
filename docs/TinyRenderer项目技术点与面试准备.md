@@ -291,7 +291,7 @@ TBN=[T B N]
 n_world=normalize(TBN×n_tangent)
 ```
 
-优点是不增加顶点属性；缺点是当前实现每片元求 3×3 逆矩阵，成本高，对退化/镜像 UV 的处理也较简化。生产实现通常离线生成带 handedness 的逐顶点切线，并在片元阶段正交化。
+[TangentFrame](../Project1/shaders.cpp) 在每个原始三角形第一次需要切线空间贴图时准备几何法线和两组边的线性组合。片元用插值法线完成叉积、方向判断和归一化，省去逐片元求逆。镜像 UV 保留方向，退化几何、退化 UV 和不完整的纹理坐标会回退到插值法线。可用[独立矩阵解](../tests/tangent_frame_test.cpp)和[材质切换测试](../tests/phong_normal_test.cpp)核对结果。
 
 ### 法线为什么乘逆转置
 
@@ -357,7 +357,7 @@ TGA 支持 RLE。PNG 编码器手工完成 signature、IHDR/IDAT/IEND、CRC-32�
 5. 面属性索引使用多个并行 vector，类似 Structure of Arrays。
 6. 输入处理覆盖 OBJ 正负索引、缺省属性、缺失法线、零光向量、退化三角形、接近零的 w、相机 up 退化和地板 z-fighting。
 
-当前像素热路径仍含虚调用、`pow`、9 次阴影查询和 TBN 逆矩阵，目标偏向清晰而非极限性能。
+Phong 片元仍需采样纹理并计算光照。开启高光会计算 `pow`，开启阴影时还可能查询 3×3 邻域。对比性能时保持机位、材质和开关一致，用 [shader_benchmark](../README.md#跨版本比较-phong-着色) 记录分位数和图像变化。
 
 ## 九、复杂度与性能
 
@@ -374,7 +374,7 @@ TGA 支持 RLE。PNG 编码器手工完成 signature、IHDR/IDAT/IEND、CRC-32�
 
 1. 将三角形分桶到互不重叠的 screen tile，多线程处理，避免深度缓冲竞争；
 2. 缓存共享顶点变换结果；
-3. 把边函数、TBN、材质指针等每三角形不变量移出片元循环；
+3. 用性能采样判断增量边函数、逐面缓存更多材质查询是否值得实施。
 4. 使用增量 edge function，避免每像素重复算面积；
 5. tile 级覆盖和深度粗测；
 6. SIMD 一次处理多个像素；
@@ -400,7 +400,7 @@ TGA 支持 RLE。PNG 编码器手工完成 signature、IHDR/IDAT/IEND、CRC-32�
 
 ### 法线接缝或黑块
 
-检查插值后归一化、逆转置、OBJ 的独立法线索引、退化 UV 导致 TBN 不可逆、镜像 UV handedness。
+检查插值后归一化、逆转置、OBJ 的独立法线索引、退化 UV 是否回退、镜像 UV 的方向是否保留。
 
 ### 阴影异常
 
@@ -500,7 +500,7 @@ SSAA 每子样本完整着色，能改善几何、纹理和 shader aliasing，�
 | CPU 单线程 | 清晰易调试 | tile 多线程、SIMD |
 | 只显式裁近平面 | 先解决 w<=0 | 完整六平面齐次裁剪 |
 | 包围盒逐像素 | 简单 | 增量边函数、tile coarse test |
-| 每片元构造 TBN | 无需顶点切线 | 离线切线、handedness、正交化 |
+| 每个三角形复用切线计算，片元按插值法线确定方向 | 保留镜像和剪切 UV 的梯度，无需新增顶点属性 | 可与离线切线及正交化方案比较 |
 | Blinn-Phong | 直观 | Cook-Torrance PBR、IBL |
 | 单平行光 | 阴影清晰 | 点光/聚光、多光源、cubemap |
 | 固定 3×3 PCF | 成本可控 | Poisson、PCSS、VSM、CSM |

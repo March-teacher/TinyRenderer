@@ -94,36 +94,58 @@ namespace {
         return 1.0 - light.shadow_darkness * (1.0 - visible);
     }
 
-    // ── 切线空间标架（Darboux 标架）──────────────────────────────────────
-    //
-    // 法线贴图里存的是"相对于表面局部坐标系的扰动"，要用它就得先把这个局部坐标系在世界空间里构造出来：法线 n 已知，还缺切线 t 和副切线 b。
-    //
-    // t 的定义是"沿着 u 增长最快的方向"。于是问题变成解一个线性方程组：
-    // 设三角形两条边为 e1、e2，对应的 uv 差为 (du1,dv1)、(du2,dv2)，则
-    //     e1 · t = du1,  e2 · t = du2,  n · t = 0
-    // 写成矩阵形式 A·t = (du1, du2, 0)，其中 A 的三行分别是 e1、e2、n。
-    // 求逆即得 t；同理把右端换成 dv 就得到 b。
-    // 这样算出来的标架与顶点数据无关，不需要预计算逐顶点切线。
-    mat<3, 3> darboux_frame(const mat<3, 3>& world, const mat<2, 3>& uv, const vec3& n) {
-        mat<3, 3> A;
-        A[0] = world.col(1) - world.col(0);    // 边 e1
-        A[1] = world.col(2) - world.col(0);    // 边 e2
-        A[2] = n;
+    constexpr double frame_epsilon = 1e-12;
 
-        const mat<3, 3> AI = A.invert();
-        const vec3 t = AI * vec3{ uv[0][1] - uv[0][0], uv[0][2] - uv[0][0], 0 }; // du
-        const vec3 b = AI * vec3{ uv[1][1] - uv[1][0], uv[1][2] - uv[1][0], 0 }; // dv
-
-        // 按列组装成变换矩阵：把切线空间向量 (x,y,z) 变换到世界空间
-        mat<3, 3> B;
-        const double lt = norm(t), lb = norm(b);
-        B.set_col(0, lt > 1e-12 ? t / lt : vec3{ 1, 0, 0 });
-        B.set_col(1, lb > 1e-12 ? b / lb : vec3{ 0, 1, 0 });
-        B.set_col(2, n);
-        return B;
+    // 两条边共用正比例因子，保留边长比和绕序。先缩放再算面积，阈值不依赖模型单位。
+    template<int N>
+    bool scale_edges(vec<N>& a, vec<N>& b) {
+        double scale = 0;
+        for (int i = 0; i < N; ++i) {
+            if (!std::isfinite(a[i]) || !std::isfinite(b[i])) return false;
+            scale = std::max({scale, std::abs(a[i]), std::abs(b[i])});
+        }
+        if (scale == 0) return false;
+        a = a / scale;
+        b = b / scale;
+        return true;
     }
-
 } // namespace
+
+TangentFrame TangentFrame::prepare(const mat<3, 3>& world, const mat<2, 3>& uv) {
+    vec3 e1 = world.col(1) - world.col(0), e2 = world.col(2) - world.col(0);
+    vec2 d1 = uv.col(1) - uv.col(0), d2 = uv.col(2) - uv.col(0);
+    if (!scale_edges(e1, e2) || !scale_edges(d1, d2)) return {};
+
+    const vec3 face = cross(e1, e2);
+    const double area = norm(face);
+    // 镜像 UV 有负的有向面积，仍是有效映射。只有面积接近零才放弃扰动。
+    if (area <= frame_epsilon || std::abs(d1.x * d2.y - d2.x * d1.y) <= frame_epsilon)
+        return {};
+
+    // 保持原来的 UV 梯度定义：e1·t = du1，e2·t = du2，n·t = 0。
+    // 展开逆矩阵可得 t = cross(e2*du1 - e1*du2, n) / dot(cross(e1,e2), n)。
+    // b 将 du 换成 dv。只保存与片元法线 n 无关的三项，剪裁生成的子三角形也能复用。
+    TangentFrame frame;
+    frame.u_edge_ = e2 * d1.x - e1 * d2.x;
+    frame.v_edge_ = e2 * d1.y - e1 * d2.y;
+    frame.face_normal_ = face / area;
+    return frame;
+}
+
+vec3 TangentFrame::to_world(const vec3& n, const vec3& sample) const {
+    // n 近乎平行于三角形平面时方程病态。未初始化或退化的标架也会在这里返回。
+    const double facing = face_normal_ * n;
+    if (!(std::abs(facing) > frame_epsilon)) return n;
+    const vec3 t = cross(u_edge_, n), b = cross(v_edge_, n);
+    const double lt = norm(t), lb = norm(b);
+    if (!(lt > 0 && lb > 0)) return n;
+
+    // 两列分别单位化后，分母只剩符号。不能用 cross(n,t) 代替 b，否则会丢失 UV 剪切和镜像。
+    const double sign = std::copysign(1.0, facing);
+    const vec3 world = n * sample.z + b * (sign * sample.y / lb) + t * (sign * sample.x / lt);
+    const double length = norm(world);
+    return length > frame_epsilon && std::isfinite(length) ? world / length : n;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DepthShader
@@ -192,6 +214,7 @@ bool GouraudShader::fragment(const vec3& bar, TGAColor& color) {
 // ─────────────────────────────────────────────────────────────────────────────
 vec4 PhongShader::vertex(const int iface, const int nthvert) {
     cur_face = iface;
+    face_dirty_ = true;
     const vec3 world = model.vert(iface, nthvert);
     varying_world .set_col(nthvert, world);
     varying_normal.set_col(nthvert, model.normal(iface, nthvert));
@@ -207,25 +230,25 @@ bool PhongShader::fragment(const vec3& bar, TGAColor& color) {
     // 插值三个顶点的法线。注意插值会让长度缩短（两个单位向量的中点长度 < 1），
     // 所以必须重新归一化，否则光强会莫名其妙地偏暗。
     vec3 n = varying_normal * bar;
-    double len = norm(n);
-    if (len < 1e-12) return false;
+    const double len = norm(n);
+    if (!std::isfinite(len) || len < 1e-12) return false;
     n = n / len;
 
     // ── 法线贴图 ──
     // 用贴图记录的高频细节去扰动几何法线，让低面数模型也能有毛孔、皱纹、铆钉。
     // 几何本身没变，变的只是光照计算时用的法线方向。
-    if (light.use_normal_map && model.has_normal_map(cur_face)) {
-        const vec3 tex_n = model.sample_normal_map(cur_face, uv);
-        if (model.normal_map_tangent_space()) {
-            // 切线空间：贴图里的向量要先经由 TBN 标架转到世界空间
-            const mat<3, 3> TBN = darboux_frame(varying_world, varying_uv, n);
-            const vec3 wn = TBN * tex_n;
-            const double l2 = norm(wn);
-            if (l2 > 1e-12) n = wn / l2;
-        } else {
-            // 物体空间：贴图里存的已经是世界方向，直接用
-            n = tex_n;
+    if (face_dirty_) {
+        // 同一个 shader 顺序绘制多个面。每个面重新选择贴图，避免沿用上一个面的材质。
+        face_dirty_ = false;
+        normal_map_ = light.use_normal_map ? model.normal_map(cur_face) : Model::NormalMapView{};
+        if (normal_map_.texture && normal_map_.tangent_space) {
+            frame_ = TangentFrame::prepare(varying_world, varying_uv);
+            if (!frame_.valid()) normal_map_ = {};
         }
+    }
+    if (normal_map_.texture) {
+        const vec3 tex_n = normal_map_.texture->sample_normal(uv);
+        n = normal_map_.tangent_space ? frame_.to_world(n, tex_n) : tex_n;
     }
 
     const vec3& l = light.light_dir;                       // 表面 → 光源

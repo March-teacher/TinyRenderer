@@ -103,7 +103,14 @@ public:
     vec3   spec_color(const int iface) const;                // 高光颜色 Ks
     double shininess (const int iface) const;                // 高光指数 Ns
 
-    bool has_normal_map (const int iface) const;             // 是否存在可用的法线贴图
+    // 借用当前面的贴图，生命周期与 Model 一致。材质贴图和模型级贴图可能使用不同空间。
+    struct NormalMapView {
+        const Texture* texture = nullptr;
+        bool tangent_space = true;
+    };
+    NormalMapView normal_map(int iface) const;
+    bool has_normal_map(int iface) const { return normal_map(iface).texture != nullptr; }
+    // 只描述按文件名发现的模型级贴图。逐面着色应使用 normal_map(iface) 的空间标志。
     bool normal_map_tangent_space() const { return normal_map_is_tangent; }
     vec3 sample_normal_map(const int iface, const vec2& uv) const;
 

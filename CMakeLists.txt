@@ -99,11 +99,25 @@ if(BUILD_TESTING)
     target_link_libraries(render_context_test PRIVATE tinyrenderer_lib)
     add_test(NAME renderer.context COMMAND render_context_test
              WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_executable(tangent_frame_test tests/tangent_frame_test.cpp)
+    target_link_libraries(tangent_frame_test PRIVATE tinyrenderer_lib)
+    add_test(NAME renderer.tangent_frame COMMAND tangent_frame_test)
+
+    # 混合材质的 OBJ 和 TGA 由测试生成，放在构建目录，避免写进项目素材目录。
+    add_executable(phong_normal_test tests/phong_normal_test.cpp)
+    target_link_libraries(phong_normal_test PRIVATE tinyrenderer_lib)
+    add_test(NAME renderer.phong_normals COMMAND phong_normal_test
+             WORKING_DIRECTORY "$<TARGET_FILE_DIR:phong_normal_test>")
 endif()
 
 # 单独构建性能对照程序。计时受运行环境影响，不把耗时阈值作为 CTest 通过条件。
 add_executable(render_benchmark EXCLUDE_FROM_ALL benchmarks/render_benchmark.cpp)
 target_link_libraries(render_benchmark PRIVATE tinyrenderer_lib)
+
+# 用同一条相机路径比较不同构建的 Phong 帧。基准数据和参考像素都无需随源码分发。
+add_executable(shader_benchmark EXCLUDE_FROM_ALL benchmarks/shader_benchmark.cpp)
+target_link_libraries(shader_benchmark PRIVATE tinyrenderer_lib)
 
 # Win32 只负责窗口、输入与像素显示，离线渲染器和核心库不依赖 GDI。
 if(WIN32)

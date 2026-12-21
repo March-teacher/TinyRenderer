@@ -518,16 +518,26 @@ double Model::shininess(const int iface) const {
     return (mi >= 0) ? std::max(1.0, materials[mi].Ns) : 32.0;
 }
 
-bool Model::has_normal_map(const int iface) const {
+Model::NormalMapView Model::normal_map(const int iface) const {
     const int mi = face_mtl.empty() ? -1 : face_mtl[iface];
-    if (mi >= 0 && materials[mi].map_bump.valid()) return true;
-    return map_normal.valid();
+    // MTL 的向量法线贴图按切线空间处理，即使同一个模型还有物体空间的 _nm.tga。
+    const bool material_map = mi >= 0 && materials[mi].map_bump.valid();
+    if (!material_map && !map_normal.valid()) return {};
+    // uv() 会将缺失值补为 (0,0)，这里要区分真实的原点和不完整的 UV 三角形。
+    const int first = 3 * iface;
+    for (int i = 0; i < 3; ++i) {
+        const int index = face_tex[first + i];
+        if (index < 0) return {};
+        const vec2& uv = tex_coords[index];
+        if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return {};
+    }
+    if (material_map) return { &materials[mi].map_bump, true };
+    return { &map_normal, normal_map_is_tangent };
 }
 
 vec3 Model::sample_normal_map(const int iface, const vec2& uv) const {
-    const int mi = face_mtl.empty() ? -1 : face_mtl[iface];
-    if (mi >= 0 && materials[mi].map_bump.valid()) return materials[mi].map_bump.sample_normal(uv);
-    return map_normal.sample_normal(uv);
+    const auto map = normal_map(iface);
+    return map.texture ? map.texture->sample_normal(uv) : vec3{ 0, 0, 1 };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

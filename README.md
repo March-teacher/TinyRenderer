@@ -2,7 +2,7 @@
 
 一个用 C++20 编写的 CPU 软件光栅化渲染器，支持 OBJ / MTL、透视校正插值、Blinn-Phong、法线贴图、阴影与 SSAA。离线程序导出 PNG 或 TGA，Windows 预览器用 GDI 显示 CPU 生成的像素。渲染过程不依赖第三方渲染库。
 
-**工程基础 · `feature/engineering-foundation`**　Windows 命令行支持中文路径，统一 OBJ、MTL、TGA 和 PNG 文件访问。离线默认输出和帮助同步为 1920×1080。
+**着色优化 · `perf/shader-optimization`**　按三角形复用切线空间计算，保留镜像 UV 的方向，退化时回退到插值法线。增加材质测试和固定轨迹基准。
 
 [构建与运行](#快速开始) · [窗口操作](#窗口预览) · [分支迭代](#架构与渲染迭代) · [仓库首页](https://github.com/March-teacher/TinyRenderer)
 
@@ -53,6 +53,7 @@
 | 键鼠交互 | `viewer/CameraInput.h`、`viewer/PreviewOverlay.cpp` | 手动接管自动环绕，点击切换视图，隐藏操作栏后全屏展示 |
 | 渲染调试 | `viewer/RenderDebug.h`、`Project1/wireframe.cpp` | 固定机位切换着色、深度、法线与 UV，保存当前帧与离线输出对照 |
 | 交互渲染性能 | `Project1/scene.cpp`、`benchmarks/render_benchmark.cpp` | 观察阴影图复用，比较同一相机路径下的渲染耗时与像素 |
+| 法线贴图优化 | `Project1/shaders.cpp`、`benchmarks/shader_benchmark.cpp` | 从逐片元求逆推导出按面复用的计算，检查镜像 UV、退化回退和跨版本图像差异 |
 
 这些内容是当前代码的实现范围，不代表实现了完整游戏引擎或 MMD 渲染系统。
 我更希望通过演示说明数据如何流动，以及遇到贴图错位、画面偏暗等问题时如何定位原因。
@@ -75,6 +76,7 @@
 | 顺序 | 版本 | 分支 | 本次新增 | 测试 | 改动对照 |
 |---:|---|---|---|---:|---|
 | 1 | 工程基础 | [`feature/engineering-foundation`](https://github.com/March-teacher/TinyRenderer/tree/feature/engineering-foundation) | Windows 命令行支持中文路径，统一 OBJ、MTL、TGA 和 PNG 文件访问。离线默认输出和帮助同步为 1920×1080。 | 7/7 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/viewer-controls...feature/engineering-foundation) |
+| 2 | 着色优化 | [`perf/shader-optimization`](https://github.com/March-teacher/TinyRenderer/tree/perf/shader-optimization) | 按三角形复用切线空间计算，保留镜像 UV 的方向，退化时回退到插值法线。增加材质测试和固定轨迹基准。 | 9/9 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/engineering-foundation...perf/shader-optimization) |
 
 ### 预览器与交互
 
@@ -273,7 +275,7 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 
 分项时间均为毫秒。阴影包含光照参数准备和缓存检查或重建，主趟含相机设置、清屏和绘制，后处理含深度可视化和降采样。前三项合计为渲染耗时。显示单列统计补行、操作栏合成和 GDI 提交。按 `P` 或 `H` 只更新界面，不触发场景渲染。
 
-在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 7 项测试，无需打开交互窗口。
+在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 9 项测试，无需打开交互窗口。
 
 - `viewer.orbit_camera` 验证相机旋转、极点保护、缩放和通过真实投影矩阵得到的平移像素数。
 - `viewer.camera_input` 重放点按、长按、反向组合键、加速、自动环绕和手动接管，检查长帧位移上限。
@@ -282,6 +284,8 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 - `viewer.frame` 在 Windows 上用 GDI 内存位图检查行对齐、颜色、方向和留边。
 - `viewer.overlay` 用内存位图检查高 DPI 与紧凑布局的按钮命中、帮助遮挡和隐藏后的纯画面。
 - `renderer.context` 检查跨帧容量复用、清屏、阴影图失效及各视图与独立渲染的逐字节一致性。
+- `renderer.tangent_frame` 用已知方向和独立的矩阵求逆解检查切线标架，覆盖镜像、剪切、绕序、尺度变化与退化回退。
+- `renderer.phong_normals` 生成小型 OBJ、MTL 和 TGA，检查同一着色器切换材质、贴图空间、缺失 UV 和法线贴图开关时的光照结果。
 
 在键鼠交互版本中，Windows 的 Debug 和 Release 均通过 7 项测试。实际窗口另检查了自动环绕接管、按钮点选、鼠标拖动、全屏与帮助的退出顺序。26 张固定机位截图与同参数的命令行 PNG 逐字节一致，复现方法见[截图对照](docs/demo.md#对照预览截图与命令行结果)。
 
@@ -295,6 +299,24 @@ cmake --build build/cmake-vs --config Release --target render_benchmark
 ```
 
 同一程序分别测量每帧创建工作区（fresh）和跨帧保留工作区（reuse）。固定头部模型、Phong、640×427、SSAA 1，分别关闭和开启阴影。每组预热 2 帧，沿同一路径采样 31 帧，交替执行顺序并逐帧比较 RGB。输出中位数和 P95。模型加载、像素校验及窗口显示不计时。程序单独构建，耗时不参与 CTest 判定。
+
+### 跨版本比较 Phong 着色
+
+在仓库根目录构建独立的 [shader_benchmark](benchmarks/shader_benchmark.cpp)。不带参数时只计时。做像素回归时，先用基准版本执行 `--write`，再用待测版本执行 `--compare`。两个版本应使用同一份基准程序源码、编译配置和素材。
+
+```powershell
+cmake --build build/cmake-vs --config Release --target shader_benchmark
+$bench = '.\build\cmake-vs\Release\shader_benchmark.exe'
+& $bench
+& $bench --write build/phong-reference
+# 切换到待测实现并重新构建后执行
+cmake --build build/cmake-vs --config Release --target shader_benchmark
+& $bench --compare build/phong-reference
+```
+
+- 头部和 Diablo 各测三组，分别是 640×427、321×239 开启 SSAA 2 和阴影、960×640。另测一组无切线空间法线贴图的洛天依。每组预热 2 帧，沿固定相机轨迹采样 31 帧。阴影组检查缓存命中。
+- CSV 的 `p50_ms` 和 `p95_ms` 取自 CPU 渲染分项之和。建议交替运行两个版本多轮，单独看不带参数的耗时。采样不包含模型加载、窗口显示和文件读写。
+- `--write` 只接受新目录，保存 217 帧连续的 BGR 数据，约 195 MiB。`--compare` 逐字节核对，报告比较字节数、变化帧数、变化字节数和最大通道误差。参考数据不完整或任何字节不同都会返回非零。改变退化处理等规则时，需单独核查差异来源。
 
 ### 运行
 
@@ -501,8 +523,7 @@ bc_clip[i] = (bc_screen[i] / w[i]) / Σⱼ (bc_screen[j] / w[j])
 
 ### 10. 切线空间与 Darboux 标架
 
-法线贴图存的是"相对于表面局部坐标系的扰动"，要用它就得先在世界空间里
-把这个局部坐标系构造出来：法线 `n` 已知，还缺切线 `t` 和副切线 `b`。
+切线空间法线贴图记录相对于表面局部坐标系的方向。已知片元的单位插值法线 `n`，还需要切线 `t` 和副切线 `b`。
 
 `t` 的定义是"沿着 `u` 增长最快的方向"。设三角形两条边为 `e₁`、`e₂`，
 对应的 uv 差为 `du₁`、`du₂`，则
@@ -513,11 +534,11 @@ e₂ · t = du₂
 n  · t = 0
 ```
 
-写成矩阵形式 `A·t = (du₁, du₂, 0)`，其中 `A` 的三行分别是 `e₁`、`e₂`、`n`，求逆即得 `t`；
-把右端换成 `dv` 就得到 `b`。
+把方程的解按叉积展开，可得 `t = ((du₁ e₂ − du₂ e₁) × n) / ((e₁ × e₂) · n)`，把 `du` 换成 `dv` 即得 `b`。两列各自单位化后，分母只需要保留符号。
 
-标架由当前三角形的数据推导，不需要额外存储逐顶点切线。
-这便于理解法线贴图的坐标转换，但退化 UV 和切线约定差异仍可能影响效果。
+[TangentFrame](Project1/shaders.cpp) 在每个原始三角形首次需要切线空间贴图时，保存两组边的线性组合和几何单位法线。后续片元继续用各自的 `n` 求两条方向，省去逐片元构造和求逆 3×3 矩阵。这里沿用 UV 梯度定义。剪切 UV 下两列可以不正交，镜像 UV 也应保留各自的方向。
+
+`Model::normal_map` 按面同时选择贴图和坐标空间。材质的向量法线贴图优先，其次使用模型的 `_nm_tangent.tga` 或 `_nm.tga`。后者沿用当前物体空间直读路径。没有完整 UV 或关闭法线贴图时直接使用插值法线。切线空间遇到退化几何、退化 UV 或近乎平行于三角形平面的插值法线时也保留原法线。
 
 ### 11. 阴影贴图 —— `scene.cpp` + `shaders.cpp: shadow_factor()`
 

@@ -44,16 +44,24 @@ vec3 Texture::sample(const vec2& uv) const {
 
     const int w = image.width(), h = image.height();
 
+    // repeat 只需要坐标的小数部分。超大的 UV 若先乘尺寸再转 int，会溢出纹素下标。
+    double u = uv.x, v = uv.y;
+    if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) {
+        if (!std::isfinite(u) || !std::isfinite(v)) return { 1, 0, 1 };
+        u -= std::floor(u);
+        v -= std::floor(v);
+    }
+
     // ── 双线性插值 ────────────────────────────────────────────────────────
     // 纹素的颜色值代表其"中心"处的采样，中心位于整数坐标 + 0.5，
     // 所以先减去 0.5 换算到"以纹素中心为格点"的坐标系（纹素中心对齐），再取整数部分和小数部分。
     // 漏掉这个 -0.5 会让贴图整体偏移半个纹素（放大后肉眼可辨）。
-    const double x = uv.x * w - 0.5;
+    const double x = u * w - 0.5;
     // TGAImage::read_tga_file 会把不同 TGA 原点统一成“第 0 行在图像顶部”，
     // 而 OBJ/OpenGL 的纹理坐标以左下角为 (0,0)，因此采样前要翻转 V。
     // 不做这一步时，使用图集的模型会采到上下相反的区域，例如脸部读到
     // 深色区域、衣服读到其他部件的颜色。
-    const double y = (1.0 - uv.y) * h - 0.5;
+    const double y = (1.0 - v) * h - 0.5;
 
     const double fx = std::floor(x), fy = std::floor(y);
     const double tx = x - fx, ty = y - fy;   // 两个方向上的插值权重，∈[0,1)
@@ -84,7 +92,7 @@ double Texture::sample_gray(const vec2& uv) const {
     return sample(uv).x;
 }
 
-// 法线贴图采样，返回归一化到 [0,1] 的 RGB。
+// 法线贴图保存方向数据，直接解码为单位向量，不做 sRGB 变换。
 vec3 Texture::sample_normal(const vec2& uv) const {
     if (!loaded) return { 0, 0, 1 }; // 缺失时返回"不做扰动"的默认切线空间法线
     // 颜色 [0,1] → 法线分量 [-1,1]。贴图里 z 分量普遍接近 1（偏蓝），

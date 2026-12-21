@@ -103,6 +103,18 @@ struct GouraudShader : IShader {
     bool fragment(const vec3& bar, TGAColor& color) override;
 };
 
+// Darboux 标架的三角形常量。切线和副切线仍需结合每个片元的插值法线求出。
+// 默认构造代表无效标架。退化时保留原法线，不使用任意的世界坐标轴替代。
+class TangentFrame {
+    vec3 u_edge_, v_edge_, face_normal_;
+
+public:
+    static TangentFrame prepare(const mat<3, 3>& world, const mat<2, 3>& uv);
+    // n 为单位插值法线，sample 是法线贴图解码后的局部方向。
+    vec3 to_world(const vec3& n, const vec3& sample) const;
+    bool valid() const { return face_normal_ * face_normal_ > 0; }
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Phong 着色：本项目的主力着色器
 //
@@ -121,6 +133,12 @@ struct PhongShader : IShader {
     PhongShader(const Model& m, const Lighting& l) : model(m), light(l) {}
     vec4 vertex(int iface, int nthvert) override;
     bool fragment(const vec3& bar, TGAColor& color) override;
+
+private:
+    // 顶点写入后，首个通过深度测试的片元才准备数据。完全不可见的面不做额外计算。
+    bool face_dirty_ = true;
+    Model::NormalMapView normal_map_;
+    TangentFrame frame_;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
