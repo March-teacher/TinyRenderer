@@ -89,6 +89,7 @@ UV 视图用于检查纹理坐标，法线视图用于观察方向，深度图�
 | 一次渲染如何组织？ | [renderer.cpp](../Project1/renderer.cpp) 的 `Renderer::render_frame` 依次选择阴影、主绘制和后处理 |
 | 转动主相机为何不会改写光源相机？ | [pass_matrices.h](../Project1/pass_matrices.h) 与 [render_sessions_test.cpp](../tests/render_sessions_test.cpp) 分别展示状态传递与并发验证 |
 | 哪些输入能复用同一帧？ | [PreviewRequest.h](../viewer/PreviewRequest.h) 比较固定场景的完整请求，只有相机移动时保留帧率样本 |
+| 同一张贴图为何只需解码一次？ | [asset_loader.cpp](../Project1/asset_loader.cpp) 按规范路径查找，材质共享只读资源 |
 | 如何判断三角形覆盖像素，如何处理遮挡？ | `our_gl.cpp` 的光栅化与深度测试 |
 | 为什么 UV 需要透视校正？ | `rasterize_sub_triangle()` 中的插值权重计算 |
 | 切换着色方式为什么不需要重写光栅化？ | `IShader` 接口及 `shaders.cpp` |
@@ -104,4 +105,4 @@ README 中的 `demo-luotianyi.png` 是本次整理时由当前源码生成的结
 
 键位以当前构建的 `viewer.exe --help` 为准。复测时记录代码版本、构建配置、模型列表、采样和相机参数。
 
-Windows 下 13 项 CTest 覆盖相机、输入、显示、渲染视图、缓存、标架、材质、帧请求、矩阵隔离与接口兼容。实际窗口消息和 F12 文件对照需单独验证。两条入口共用渲染核心，结果一致仍可能遗漏共同的着色错误。切线标架测试另用矩阵解作参考。工作区复用的性能采样见 [render_benchmark](../README.md#复测渲染性能)。
+Windows 下 14 项 CTest 覆盖相机、输入、显示、渲染视图、缓存、标架、材质、帧请求、矩阵隔离、接口兼容与贴图共享。实际窗口消息和 F12 文件对照需单独验证。两条入口共用渲染核心，结果一致仍可能遗漏共同的着色错误。切线标架测试另用矩阵解作参考。工作区复用的性能采样见 [render_benchmark](../README.md#复测渲染性能)。

@@ -3,9 +3,8 @@
 #include <utility>
 
 bool Scene::add_model(const std::string& path, const bool force_checker) {
-    // Model 构造函数负责真正的 OBJ/MTL/贴图加载。
-    // Scene 这里只做"是否接受进场景"这一层判断，避免半加载失败的模型污染后续流程。
-    Model m(path, force_checker);
+    // 加载不会改写现有几何。失败时仍可沿用上次生成的阴影图。
+    Model m = loader_.load_model(path, force_checker);
     if (!m.valid()) return false;
     geometry_changed();
     models_.push_back(std::move(m));

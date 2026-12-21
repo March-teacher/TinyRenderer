@@ -59,7 +59,7 @@ if /i "%CONFIG%"=="debug" (
 if not exist ".buildtmp" mkdir ".buildtmp"
 
 echo [BUILD] configuration = %CONFIG%
-cl %FLAGS% /Fe:renderer.exe /Fo:.buildtmp\ /Fd:.buildtmp\ Project1\main.cpp Project1\model.cpp Project1\pass_matrices.cpp Project1\renderer.cpp Project1\scene.cpp Project1\wireframe.cpp Project1\our_gl.cpp Project1\shaders.cpp Project1\texture.cpp Project1\image_io.cpp Project1\tgaimage.cpp
+cl %FLAGS% /Fe:renderer.exe /Fo:.buildtmp\ /Fd:.buildtmp\ Project1\main.cpp Project1\model.cpp Project1\pass_matrices.cpp Project1\renderer.cpp Project1\asset_loader.cpp Project1\scene.cpp Project1\wireframe.cpp Project1\our_gl.cpp Project1\shaders.cpp Project1\texture.cpp Project1\image_io.cpp Project1\tgaimage.cpp
 
 if errorlevel 1 (
     echo [BUILD] failed

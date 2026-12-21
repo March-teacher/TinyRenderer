@@ -3,7 +3,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "model.h"
+#include "asset_loader.h"
 #include "render_context.h"
 #include "render_options.h"
 
@@ -13,6 +13,7 @@ struct SceneGeometryVersion {};
 // Scene 管理世界空间下的几何和材质。先在单线程内完成场景组装，渲染期间只读。
 // 多个会话可读取同一份 Scene，每个并发调用必须有自己的 RenderContext。
 class Scene {
+    AssetLoader loader_; // 同一场景的不同模型共享已解码的贴图。
     std::vector<Model> models_;
     std::shared_ptr<const SceneGeometryVersion> geometry_ = std::make_shared<SceneGeometryVersion>();
     void geometry_changed() { geometry_ = std::make_shared<SceneGeometryVersion>(); }

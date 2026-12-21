@@ -2,7 +2,7 @@
 
 一个用 C++20 编写的 CPU 软件光栅化渲染器，支持 OBJ / MTL、透视校正插值、Blinn-Phong、法线贴图、阴影与 SSAA。离线程序导出 PNG 或 TGA，Windows 预览器用 GDI 显示 CPU 生成的像素。渲染过程不依赖第三方渲染库。
 
-**渲染管线重构 · `refactor/render-pipeline`**　按绘制阶段传递矩阵，拆分场景、帧请求、渲染器与工作区。两个并发会话共 256 帧颜色和深度匹配串行参考。
+**资源管理 · `feature/asset-management`**　独立解析 OBJ 和 MTL，按规范路径共享只读贴图。洛天依的 27 份材质复用 3 张纹理，解码次数从 27 降到 3。
 
 [构建与运行](#快速开始) · [窗口操作](#窗口预览) · [分支迭代](#架构与渲染迭代) · [仓库首页](https://github.com/March-teacher/TinyRenderer)
 
@@ -44,7 +44,7 @@
 
 | 工作内容 | 代码入口 | 展示时可以验证的结果 |
 |---|---|---|
-| OBJ / MTL 加载与多模型场景组织 | `model.cpp`、`scene.cpp` | 头部和眼球保持相对位置，不同面使用对应材质 |
+| OBJ / MTL 加载与多模型场景组织 | `asset_loader.cpp`、`model.cpp`、`scene.cpp` | 头部和眼球保持相对位置，不同面使用对应材质 |
 | 光栅化与着色器接口组织 | `our_gl.cpp`、`shaders.cpp` | 切换着色模式，观察深度、UV 和法线 |
 | 阴影与抗锯齿接入 | `renderer.cpp`、`shaders.cpp` | 对比阴影开关与不同 SSAA 倍率 |
 | 角色素材适配与问题修复 | `texture.cpp`、`shaders.cpp`、`main.cpp` | 修正纹理 V 方向、光照颜色空间，并提供 MMD 参数预设 |
@@ -79,6 +79,7 @@
 | 1 | 工程基础 | [`feature/engineering-foundation`](https://github.com/March-teacher/TinyRenderer/tree/feature/engineering-foundation) | Windows 命令行支持中文路径，统一 OBJ、MTL、TGA 和 PNG 文件访问。离线默认输出和帮助同步为 1920×1080。 | 7/7 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/viewer-controls...feature/engineering-foundation) |
 | 2 | 着色优化 | [`perf/shader-optimization`](https://github.com/March-teacher/TinyRenderer/tree/perf/shader-optimization) | 按三角形复用切线空间计算，保留镜像 UV 的方向，退化时回退到插值法线。增加材质测试和固定轨迹基准。 | 9/9 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/engineering-foundation...perf/shader-optimization) |
 | 3 | 渲染管线重构 | [`refactor/render-pipeline`](https://github.com/March-teacher/TinyRenderer/tree/refactor/render-pipeline) | 按绘制阶段传递矩阵，拆分场景、帧请求、渲染器与工作区。两个并发会话共 256 帧颜色和深度匹配串行参考。 | 13/13 | [差异](https://github.com/March-teacher/TinyRenderer/compare/perf/shader-optimization...refactor/render-pipeline) |
+| 4 | 资源管理 | [`feature/asset-management`](https://github.com/March-teacher/TinyRenderer/tree/feature/asset-management) | 独立解析 OBJ 和 MTL，按规范路径共享只读贴图。洛天依的 27 份材质复用 3 张纹理，解码次数从 27 降到 3。 | 14/14 | [差异](https://github.com/March-teacher/TinyRenderer/compare/refactor/render-pipeline...feature/asset-management) |
 
 ### 预览器与交互
 
@@ -277,7 +278,7 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 
 分项时间均为毫秒。阴影包含光照参数准备和缓存检查或重建，主趟含相机设置、清屏和绘制，后处理含深度可视化和降采样。前三项合计为渲染耗时。显示单列统计补行、操作栏合成和 GDI 提交。按 `P` 或 `H` 只更新界面，不触发场景渲染。
 
-在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 13 项测试，无需打开交互窗口。其中两个 GDI 测试只在 Windows 构建。
+在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 14 项测试，无需打开交互窗口。其中两个 GDI 测试只在 Windows 构建。
 
 - `viewer.orbit_camera` 验证相机旋转、极点保护、缩放和通过真实投影矩阵得到的平移像素数。
 - `viewer.camera_input` 重放点按、长按、反向组合键、加速、自动环绕和手动接管，检查长帧位移上限。
@@ -290,6 +291,7 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 - `renderer.pass_matrices` 用已知坐标检验两种投影、视口、非法输入与相机和光源交错调用。
 - `renderer.sessions` 在同一只读场景上并行运行两个会话，逐字节对照串行生成的 256 帧颜色和附加深度结果。
 - `renderer.api` 对照七种模式的新旧入口，验证图像所有权、场景副本和非法相机请求对缓存的影响。
+- `renderer.asset_loader` 用小型自制素材验证相对路径、贴图共享、引用释放、失败重试和场景隔离。
 - `renderer.tangent_frame` 用已知方向和独立的矩阵求逆解检查切线标架，覆盖镜像、剪切、绕序、尺度变化与退化回退。
 - `renderer.phong_normals` 生成小型 OBJ、MTL 和 TGA，检查同一着色器切换材质、贴图空间、缺失 UV 和法线贴图开关时的光照结果。
 
@@ -584,7 +586,8 @@ Project1/
 ├── tgaimage.h/cpp  TGA 图像的读写（含 RLE 编解码）
 ├── image_io.h/cpp  按后缀分发的图像保存；内含零依赖 PNG 编码器
 ├── texture.h/cpp   贴图采样：双线性插值、repeat 环绕、法线贴图解码、程序化棋盘格
-├── model.h/cpp     OBJ 与 MTL 加载、材质查询、法线生成和变换
+├── asset_loader.*  解析 OBJ、MTL，按规范路径复用只读贴图
+├── model.h/cpp     网格与材质查询、法线生成、包围盒与变换
 ├── scene.h/cpp     管理模型集合和几何版本，整体归一化，按需添加地板
 ├── render_options.h   SceneBuildOptions、FrameRequest、ShaderMode 和兼容参数
 ├── renderer.h/cpp  编排阴影、实体或线框绘制、深度输出与降采样
@@ -639,6 +642,7 @@ int main() {
 - `snapshot` 和 `depth` 由调用方持有。`preview` 借用工作区，下一次使用同一工作区渲染前要保留的图像需先复制。线框传入 `depth_out` 时得到空图。
 - 相机和光源分别创建 [PassMatrices](Project1/pass_matrices.h)。顶点和线框调用 `pass.clip(world)`，实体裁剪后由 `rasterize` 读取同一份视口。主相机无需恢复任何全局状态。
 - 多个会话可以并发读取已准备好的场景。各自使用独立的工作区、请求和深度输出，绘制期间保持几何与材质不变。窗口仍同步按需绘制，单帧内部仍按顺序提交三角形。
+- 同一场景的 [AssetLoader](Project1/asset_loader.h) 复用活跃的只读贴图。`mtllib` 相对 OBJ 查找，`map_*` 相对实际打开的 MTL 查找。洛天依模型的 27 份材质共用 3 张贴图。缓存不保存失败结果，也不延长像素寿命。模型仍持有贴图时替换磁盘文件，请重新加载到一个新场景中。
 - 原有 `RenderOptions` 和两种 `Scene::render` 调用仍可使用。旧式矩阵全局量已移除，自定义着色器需要实现 `vertex(const PassMatrices&, int, int)`。
 
 `main.cpp` 保留了 `line1`、`line2`、`line3` 三个教学版本，依次演示固定步长采样、以 x 为参数和交换主轴。

@@ -14,7 +14,7 @@ TinyRenderer 是一个参考 tinyrenderer 教学代码学习和扩展的 C++20 C
 
 ### 2 分钟展开版本
 
-> `Model` 读取 OBJ、MTL 和贴图。`Scene` 统一准备几何，命令行和预览器使用同一个 `Renderer`。观察、投影和视口变换按趟传递。`our_gl.cpp` 完成近平面裁剪、重心插值和深度测试，再由具体着色器计算颜色。连续预览用独立的 `RenderContext` 复用缓冲区及阴影图。
+> `AssetLoader` 解析 OBJ 和 MTL，模型共享只读贴图。`Scene` 统一准备几何，命令行和预览器使用同一个 `Renderer`。观察、投影和视口变换按趟传递。`our_gl.cpp` 完成近平面裁剪、重心插值和深度测试，再由具体着色器计算颜色。连续预览用独立的 `RenderContext` 复用缓冲区及阴影图。
 >
 > 实现中比较关键的点有四个：裁剪新顶点携带相对原三角形的重心坐标，使裁剪器无需理解具体 varying；UV、法线等属性使用 `重心权重/w` 后重新归一化，避免透视纹理扭曲；法线使用逆转置变换，法线贴图通过 Darboux/TBN 标架转到世界空间；阴影使用光源视角深度图，并用斜率 bias 处理 shadow acne、3×3 PCF 软化边缘。
 
@@ -23,6 +23,7 @@ TinyRenderer 是一个参考 tinyrenderer 教学代码学习和扩展的 C++20 C
 | 模块 | 职责 | 面试关键词 |
 |---|---|---|
 | `geometry.h` | 定长向量/矩阵、点积、叉积、行列式、求逆、逆转置、齐次升降维 | 线性代数、模板 |
+| `asset_loader.*` | OBJ/MTL、三角化、路径解析、贴图缓存 | 资源共享 |
 | `model.h/.cpp` | 属性索引、法线生成、材质查询、包围盒、变换 | 几何与材质 |
 | `texture.h/.cpp` | TGA 贴图、repeat、双线性采样、法线解码、棋盘格 | 纹理过滤 |
 | `pass_matrices.*` | 观察、投影、视口与裁剪坐标变换 | 逐趟状态 |
@@ -51,7 +52,7 @@ CLI / Viewer
 
 ### 1. OBJ/MTL 加载
 
-`Model::Model` 逐行读取 OBJ：`v` 为位置，`vt` 为 UV，`vn` 为法线，`f` 为面，`l` 为折线，`mtllib/usemtl` 负责材质绑定。
+`AssetLoader::load_model` 逐行读取 OBJ：`v` 为位置，`vt` 为 UV，`vn` 为法线，`f` 为面，`l` 为折线，`mtllib/usemtl` 负责材质绑定。
 
 OBJ 索引是 1-based，并允许负数表示从数组末尾倒数。代码统一转成 0-based，缺失或非法属性用 `-1`。支持 `v/vt/vn`、`v//vn` 等形式。
 
@@ -356,7 +357,7 @@ TGA 支持 RLE。PNG 编码器手工完成 signature、IHDR/IDAT/IEND、CRC-32�
 
 1. `vec<n>`、`mat<r,c>` 使用非类型模板参数，在编译期确定维度；`vec<2/3/4>` 特化提供 x/y/z/w。
 2. 行列式使用递归模板，`dt<1>` 是递归终点；逆矩阵通过余子式/伴随矩阵实现，适合小矩阵教学，不适合大矩阵高性能计算。
-3. 工作区拥有阴影缓冲，`Lighting::shadow_map` 只借用它。具体着色器在模型绘制作用域内构造，材质直接持有贴图。
+3. 工作区拥有阴影缓冲，`Lighting::shadow_map` 只借用它。具体着色器在模型绘制作用域内构造，材质使用 `shared_ptr<const Texture>` 共享只读像素。
 4. 深度缓冲是一维连续数组，通过 `x+y*w` 索引，顺序扫描缓存局部性较好。
 5. 面属性索引使用多个并行 vector，类似 Structure of Arrays。
 6. 输入处理覆盖 OBJ 正负索引、缺省属性、缺失法线、零光向量、退化三角形、接近零的 w、相机 up 退化和地板 z-fighting。
@@ -477,9 +478,9 @@ SSAA 每子样本完整着色，能改善几何、纹理和 shader aliasing，�
 
 两个面深度极近，量化和浮点误差使它们交替通过测试。可增加间距、polygon offset、改善 near/far、提高精度或使用 reversed-Z。项目让地板略微下沉来避免重合。
 
-### 16. 谁负责维护阴影图？
+### 16. 为什么贴图用共享指针，阴影图用借用指针？
 
-阴影图的内存由 `RenderContext` 持有，本帧 `Lighting` 只在绘制期间借用。改变主相机后仍可复用阴影图，几何版本、单位光向或阴影图边长变化时需要重建。
+一张贴图可能服务于多个材质，最后一个持有者销毁后即可释放。`AssetLoader` 按文件的规范路径缓存弱引用，默认模型 27 份材质只触发 3 次贴图解码。阴影图由工作区明确拥有，本帧 `Lighting` 在绘制期间只借用该图。改变相机时可以直接复用，几何版本、单位光向或阴影图边长变化时重建。
 
 `renderer.sessions` 在共享只读场景和独立工作区的前提下对照 256 帧并发结果。并发会话与单帧内分块绘制是两个独立的问题。
 
@@ -562,7 +563,7 @@ OBJ → World → View → Projection → Clip
 2. `scene.h`、`renderer.cpp` 和 `pass_matrices.h` 负责场景与每趟状态。
 3. `our_gl.h/.cpp`：裁剪、光栅化、深度与插值；
 4. `shaders.h/.cpp`：varying 与光照；
-5. `model.h/.cpp` 负责模型加载、网格属性与材质查询。
+5. `asset_loader.cpp` 和 `model.h/.cpp` 管理模型与材质。
 6. `texture.h/.cpp`：纹理过滤；
 7. `geometry.h`：底层数学；
 8. `image_io.cpp`、`tgaimage.cpp`：图像落盘。

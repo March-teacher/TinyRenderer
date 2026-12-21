@@ -2,17 +2,20 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // model —— 几何与材质数据源
 //
-// 管线位置：最前端。负责把磁盘上的 OBJ/MTL 变成渲染器能索引的顶点属性数组，
-// 并把与之配套的贴图准备好。顶点着色器通过 (面序号, 面内顶点序号) 这一对下标
-// 向它取数据，片元着色器通过 (面序号, uv) 向它取贴图颜色。
+// AssetLoader 负责把 OBJ、MTL 和贴图读入这些数组。顶点阶段按面和面内顶点查询属性，
+// 片元阶段按面和 UV 查询材质。复制 Model 时几何可单独变换，贴图保持只读共享。
 //
-// 坐标空间：这里存放的一律是 **模型空间**（obj 文件里的原始坐标）。
-//           场景组装时会调用 transform() 把它们烘焙到 **世界空间**。
+// 刚加载的顶点使用模型空间坐标。场景组装时，transform() 将变换烘焙到顶点。
+// 渲染器直接读取世界坐标，即使跳过归一化也不再乘一次模型矩阵。
 // ─────────────────────────────────────────────────────────────────────────────
+#include <memory>
 #include <vector>
 #include <string>
 #include "geometry.h"
 #include "texture.h"
+
+// 非空句柄只指向完整可采样的贴图。不同材质可用不同语义读取同一份像素。
+using TextureHandle = std::shared_ptr<const Texture>;
 
 // OBJ 的伴生材质（MTL）。一个模型可以有多份材质，面通过下标引用它们。
 struct Material {
@@ -20,16 +23,18 @@ struct Material {
     vec3   Kd = { 0.75, 0.75, 0.75 };   // 漫反射基色，贴图缺失时的回落颜色
     vec3   Ks = { 0.30, 0.30, 0.30 };   // 高光颜色
     double Ns = 32.0;                   // 高光指数（越大高光越锐）
-    Texture map_Kd;                     // 漫反射贴图
-    Texture map_Ks;                     // 高光贴图
-    Texture map_bump;                   // 法线/凹凸贴图（按切线空间解释）
+    TextureHandle map_Kd; // 漫反射贴图
+    TextureHandle map_Ks; // 高光贴图
+    TextureHandle map_bump; // 法线/凹凸贴图（按切线空间解释）
 };
 
 class Model {
+    friend class AssetLoader; // 加载时写入索引与材质，公开接口只提供查询与整体变换。
+
     // ── 几何数据 ──────────────────────────────────────────────────────────
     std::vector<vec3> verts      = {}; // OBJ "v"  : 顶点坐标 (x, y, z)
     std::vector<vec2> tex_coords = {}; // OBJ "vt" : 纹理坐标 (u, v)，第三分量 w 被忽略
-    std::vector<vec3> normals    = {}; // OBJ "vn" : 顶点法线 (x, y, z)，未做归一化处理
+    std::vector<vec3> normals    = {}; // OBJ "vn" : 顶点法线 (x, y, z)，按需归一化
 
     // ── 面索引（三个数组并行，每3个元素对应一个三角形的三个顶点）──────────
     // OBJ "f" : 每个元素是对应属性数组的下标，-1 表示该顶点没有此属性
@@ -47,23 +52,21 @@ class Model {
     // 很多经典模型（tinyrenderer 素材集就是如此）不写 MTL，而是把贴图按
     // "<模型名>_diffuse.tga" 这样的后缀约定放在同目录。这三张是按约定找到的
     // 模型级贴图，优先级低于材质自带的 map_*。
-    Texture map_diffuse;    // 漫反射贴图
-	Texture map_normal;     // 法线贴图（切线空间）
-	Texture map_spec;       // 高光贴图（单通道灰度）
+    TextureHandle map_diffuse; // 漫反射贴图
+    TextureHandle map_normal; // 模型级法线贴图
+    TextureHandle map_spec; // 高光贴图（单通道灰度）
     bool normal_map_is_tangent = true; // "_nm_tangent" 为切线空间，"_nm" 为世界/物体空间
 
     std::string model_name;   // 便于日志区分多模型场景中的各个部件
     bool ok = false;   // 是否成功加载到有效几何
 
-    // 供构造函数使用的内部步骤
-    void load_material_lib(const std::string& mtl_path, const std::string& base_dir);
-    void discover_textures_by_convention(const std::string& obj_path);
+    // 文件未提供任何法线时，按面积加权生成每个顶点的平滑法线。
     void generate_smooth_normals();
 
 public:
     Model() = default;                                   // 空模型，供程序化构造使用
     explicit Model(const std::string& filename,
-                   bool force_checker = false);          // force_checker: 强制使用棋盘格漫反射
+                   bool force_checker = false);          // 独立加载，多个模型共用缓存请使用 AssetLoader
 
     // 程序化生成一块朝上的矩形地板（用来接住阴影，并给场景一个空间参照）。
     // center 给出地板中心，half_size 是半边长，纹理坐标铺满 [0,1]²。

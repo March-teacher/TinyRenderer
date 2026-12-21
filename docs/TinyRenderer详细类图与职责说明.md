@@ -8,6 +8,7 @@
 classDiagram
 direction LR
 class Scene {
+  -AssetLoader loader_
   -vector~Model~ models_
   +add_model(path, checker) bool
   +prepare(build)
@@ -50,10 +51,11 @@ Viewer ..> Scene
 CLI ..> Renderer
 Viewer ..> Renderer
 Viewer *-- RenderContext
+Scene *-- AssetLoader
 Scene *-- "0..*" Model
 Scene ..> SceneBuildOptions
 Model *-- "0..*" Material
-Material *-- Texture
+Material o-- Texture
 Renderer ..> Scene : reads
 Renderer ..> FrameRequest : reads
 Renderer ..> RenderContext : writes
@@ -215,14 +217,21 @@ varying_world.col(2) = 顶点 2 世界坐标
 classDiagram
 direction LR
 
+class AssetLoader {
+  +load_model(filename, force_checker) Model
+  +stats() AssetLoadStats
+  -load_texture(filename) TextureHandle
+  -load_material_lib(model, mtl_path)
+  -discover_textures_by_convention(model, obj_path)
+}
 class Model {
   -Geometry arrays
   -Face index arrays
   -Line index array
   -vector~Material~ materials
-  -Texture map_diffuse
-  -Texture map_normal
-  -Texture map_spec
+  -TextureHandle map_diffuse
+  -TextureHandle map_normal
+  -TextureHandle map_spec
   -generate_smooth_normals() void
   +Model(filename, force_checker)
   +make_background(...)$ Model
@@ -250,9 +259,9 @@ class Material {
   +vec3 Kd = 0.75
   +vec3 Ks = 0.30
   +double Ns = 32
-  +Texture map_Kd
-  +Texture map_Ks
-  +Texture map_bump
+  +TextureHandle map_Kd
+  +TextureHandle map_Ks
+  +TextureHandle map_bump
 }
 
 class Texture {
@@ -283,15 +292,21 @@ class TGAColor {
 }
 
 Model *-- "0..*" Material
-Model *-- "0..3" Texture : convention maps
-Material *-- "0..3" Texture : MTL maps
+AssetLoader ..> Model : populates
+AssetLoader ..> Texture : weak cache
+Model o-- "0..3" Texture : convention maps
+Material o-- "0..3" Texture : MTL maps
 Texture *-- "1" TGAImage
 TGAImage *-- "0..*" TGAColor : logical pixels
 ```
 
-### `Model`
+### `AssetLoader` 和 `Model`
 
-`Model(path)` 读入 OBJ、材质与贴图，转换负数索引并按扇形拆分凸多边形。没有法线时按面积加权生成平滑法线。当前解析器基于 OBJ 所在目录解析纹理路径，模型和材质直接持有贴图数据。
+`AssetLoader::load_model` 解析 OBJ 位置、UV、法线和折线，把正负索引转为零基数组下标，按扇形拆分凸多边形，并为每个三角形记录材质下标。未提供任何法线时调用 `Model::generate_smooth_normals`。没有材质库时仍能按约定发现贴图。
+
+`mtllib` 相对于 OBJ，`map_*` 相对于实际读到的 MTL。加载器按规范化文件路径组织弱引用。模型和材质以 `shared_ptr<const Texture>` 持有贴图，因此同一份像素可被多个材质、模型和用途读取。失败的解码允许重试。释放最后一个持有者后，再次加载会重新读文件。
+
+`Model` 保存几何、索引和材质，提供逐面查询、包围盒、法线逆转置与程序化地板。保留的 `Model(path)` 构造函数委托给临时加载器。多个 OBJ 需要共享贴图时，交给同一个 `Scene` 或同一个 `AssetLoader`。
 
 `face_vrt`、`face_tex`、`face_nrm` 是并行数组。OBJ 中同一个位置可在不同面引用不同 UV 或法线，所以三类索引不能假定相同。
 
@@ -473,13 +488,13 @@ flowchart TD
 sequenceDiagram
     participant App as CLI / Viewer
     participant S as Scene
-    participant M as Model
+    participant A as AssetLoader
     participant R as Renderer
     participant C as RenderContext
     participant G as 着色器和光栅化器
     App->>S: add_model(path)
-    S->>M: Model(path)
-    M-->>S: 几何和材质
+    S->>A: load_model(path)
+    A-->>S: Model 和只读贴图句柄
     App->>S: prepare(build)
     loop 请求发生变化
         App->>R: render(scene, request, context)
@@ -537,6 +552,7 @@ ClipVertex
 | 对象 | 现在负责 | 何时值得继续拆分 |
 |---|---|---|
 | `Scene` | 集合、包围盒、场景准备与几何版本 | 新增独立运动的物体时再设计实例变换和失效范围 |
+| `AssetLoader` | 解析、路径和贴图复用 | 需要更多格式时分离格式解析和缓存策略 |
 | `Model` | 属性索引、材质查询、网格变换 | 大量实例共享网格时区分网格数据和实例状态 |
 | `Renderer` | 选择绘制路径和输出，局部着色器 | 多个后处理相互依赖时再引入显式资源调度 |
 | `RenderContext` | 独占缓冲、单张阴影缓存、计时 | 多光源或内存预算要求增加时定义淘汰条件 |
@@ -550,7 +566,9 @@ ClipVertex
 ```mermaid
 flowchart TD
     S["Scene"] --> M["Model 与 Material"]
-    M --> T["Texture"]
+    S --> A["AssetLoader"]
+    M -->|共享只读| T["Texture"]
+    A -.->|弱引用| T
     M --> V["顶点与索引"]
     C["RenderContext"] --> B["主目标和降采样图"]
     C --> D["光源深度与配套矩阵"]
@@ -562,18 +580,18 @@ flowchart TD
 
 `Renderer::render(scene, request)` 在局部工作区销毁前移出最终图像。`Renderer::render(scene, request, context)` 返回 `const TGAImage&`。下一次复用同一工作区时旧图会被覆盖，跨帧比较要先复制。`depth_out` 始终是调用方提供的独立图像。
 
-`RenderContext` 不可并发写入。并行测试将两个工作区分别放在两个执行线程中，只有已准备好的场景被共享。场景修改不能与读取该场景的渲染并发。
+`RenderContext` 不可并发写入。并行测试将两个工作区分别放在两个执行线程中，只有已准备好的场景被共享。`AssetLoader` 仅在组装时工作。场景修改不能与读取该场景的渲染并发。
 
 ## 11. 面试时如何讲这张类图
 
 先从一次相机拖动讲起。窗口生成新请求，主相机变了，场景没有变。`Renderer` 新建主相机矩阵，复用原场景和该窗口的工作区。如果单位光向与阴影图边长也没变，就直接借用配对的光源深度图和投影矩阵。主趟绘制后，窗口借用最终像素进行展示。
 
-`renderer.sessions` 将两个会话生成的 256 帧逐字节对照串行参考，验证两份工作区的隔离。单帧内仍按顺序绘制。
+再说两个证据。`renderer.sessions` 令两个会话交错绘制 256 帧，逐字节对照串行参考。默认模型 27 份材质仅指向 3 个不同文件，实际 TGA 解码从 27 次降为 3 次。前者验证本组并行输入下的隔离，后者验证加载期资源复用。两者都不能说明单帧光栅化已经并行。
 
 ## 12. 阅读源码的建议入口
 
 1. 对照 `main.cpp`、`viewer/viewer_main.cpp` 和 `viewer/PreviewRequest.h`，找到场景准备与帧请求的分界。
 2. 在 `renderer.cpp` 从 `Renderer::render_frame` 跟到 `prepare_shadow`、`draw_main_pass` 和 `post_process`。
 3. 在 `pass_matrices.h`、`shaders.cpp`、`our_gl.cpp` 中追踪同一顶点和同一视口。线框分支在 `wireframe.cpp`。
-4. 在 `model.cpp` 看 OBJ 与 MTL 解析、材质采样和回退。
-5. 通过 `tests/renderer_test.cpp` 和 `tests/render_sessions_test.cpp` 检查图像所有权和会话隔离。
+4. 在 `asset_loader.cpp` 看路径和弱引用，再到 `model.cpp` 看材质采样和回退。
+5. 以 `tests/renderer_test.cpp`、`tests/render_sessions_test.cpp` 和 `tests/asset_loader_test.cpp` 检查所有权、独立工作区与贴图寿命。

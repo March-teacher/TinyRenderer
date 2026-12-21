@@ -17,6 +17,7 @@ else()
 endif()
 
 set(TINYRENDERER_LIB_SOURCES
+    Project1/asset_loader.cpp
     Project1/image_io.cpp
     Project1/model.cpp
     Project1/our_gl.cpp
@@ -30,6 +31,7 @@ set(TINYRENDERER_LIB_SOURCES
 )
 
 set(TINYRENDERER_HEADERS
+    Project1/asset_loader.h
     Project1/geometry.h
     Project1/image_io.h
     Project1/model.h
@@ -120,6 +122,11 @@ if(BUILD_TESTING)
     add_executable(pass_matrices_test tests/pass_matrices_test.cpp)
     target_link_libraries(pass_matrices_test PRIVATE tinyrenderer_lib)
     add_test(NAME renderer.pass_matrices COMMAND pass_matrices_test)
+
+    add_executable(asset_loader_test tests/asset_loader_test.cpp)
+    target_link_libraries(asset_loader_test PRIVATE tinyrenderer_lib)
+    add_test(NAME renderer.asset_loader COMMAND asset_loader_test
+             WORKING_DIRECTORY "$<TARGET_FILE_DIR:asset_loader_test>")
 
     # 只有隔离性测试需要启动工作线程。渲染库自身不保留线程或全局工作区。
     find_package(Threads REQUIRED)
