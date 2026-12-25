@@ -11,6 +11,7 @@ class Scene {
   -AssetLoader loader_
   -vector~Model~ models_
   +add_model(path, checker) bool
+  +asset_stats() AssetLoadStats
   +prepare(build)
   +models()
   +geometry_version()
@@ -220,9 +221,21 @@ direction LR
 class AssetLoader {
   +load_model(filename, force_checker) Model
   +stats() AssetLoadStats
+  +prune_expired() size_t
   -load_texture(filename) TextureHandle
-  -load_material_lib(model, mtl_path)
-  -discover_textures_by_convention(model, obj_path)
+  -checker_texture() TextureHandle
+}
+class AssetLoadOptions {
+  +size_t max_texture_bytes
+  +size_t max_obj_buffer_bytes
+}
+class Import {
+  +read_geometry(stream, filename) bool
+  +bind_materials(filename)
+  +load_material_lib(path)
+  +bind_textures(filename, force_checker)
+  +discover_textures_by_convention(filename, missing)
+  +request(filename) TextureHandle
 }
 class Model {
   -Geometry arrays
@@ -269,7 +282,8 @@ class Material {
 class Texture {
   -TGAImage image
   -bool loaded
-  +load(filename) bool
+  +load(filename, max_bytes) bool
+  +pixel_bytes() size_t
   +make_checker(...) void
   +sample(uv) vec3
   +sample_gray(uv) double
@@ -294,19 +308,26 @@ class TGAColor {
 }
 
 Model *-- "0..*" Material
-AssetLoader ..> Model : populates
+AssetLoader *-- AssetLoadOptions
+AssetLoader ..> Import : one per OBJ
+Import ..> Model : builds
+Import ..> AssetLoader : requests texture
 AssetLoader ..> Texture : weak cache
-Model o-- "0..3" Texture : convention maps
+Model o-- "0..4" Texture : fallback maps and checker
 Material o-- "0..3" Texture : MTL maps
 Texture *-- "1" TGAImage
-TGAImage *-- "0..*" TGAColor : logical pixels
+TGAImage ..> TGAColor : get and set
 ```
 
 ### `AssetLoader` 和 `Model`
 
-`AssetLoader::load_model` 解析 OBJ 位置、UV、法线和折线，把正负索引转为零基数组下标，按扇形拆分凸多边形，并为每个三角形记录材质下标。未提供任何法线时调用 `Model::generate_smooth_normals`。没有材质库时仍能按约定发现贴图。
+`AssetLoader::load_model` 为每次导入创建私有的 `AssetLoader::Import`，由它解析 OBJ 位置、UV、法线和折线，把正负索引转为零基数组下标，按扇形拆分凸多边形，并为每个三角形记录材质下标。未提供任何法线时调用 `Model::generate_smooth_normals`。没有材质库时仍能按约定发现贴图。
 
-`mtllib` 相对于 OBJ，`map_*` 相对于实际读到的 MTL。加载器按规范化文件路径组织弱引用。模型和材质以 `shared_ptr<const Texture>` 持有贴图，因此同一份像素可被多个材质、模型和用途读取。失败的解码允许重试。释放最后一个持有者后，再次加载会重新读文件。
+`Import` 暂存 `usemtl` 的起始面下标和材质名。几何有效后再读材质库，按三角形区间分配材质。`bind_textures` 根据各面 UV 完整性和棋盘格选项汇总每种材质的用途，只绑定用到的通道。纯折线跳过整个材质阶段。
+
+`mtllib` 相对于 OBJ，`map_*` 相对于实际读到的 MTL。加载器按规范化文件路径组织弱引用。模型和材质以 `shared_ptr<const Texture>` 持有贴图，因此同一份像素可被多个材质、模型和用途读取。同一导入内完全相同的路径只尝试一次。下一次导入可重试失败请求。释放最后一个持有者后，再加载会重新读文件。
+
+`prune_expired()` 只清除过期的弱引用。`stats()` 和 `Scene::asset_stats()` 在查询时统计活跃文件像素，程序化棋盘格单独复用。默认 OBJ 预读阈值为 16 MiB，单张文件贴图的解码预算为 256 MiB。两项都能通过 `AssetLoadOptions` 设置。
 
 `Model` 保存几何、索引和材质，提供逐面查询、包围盒、法线逆转置与程序化地板。保留的 `Model(path)` 构造函数委托给临时加载器。多个 OBJ 需要共享贴图时，交给同一个 `Scene` 或同一个 `AssetLoader`。
 
@@ -336,7 +357,7 @@ TGAImage *-- "0..*" TGAColor : logical pixels
 - `--checker` 在 UV 完整且有限的面上优先返回棋盘格，只影响漫反射。缺少 UV 的面继续使用原有材质回退。未指定该选项且模型没有基色信息时，加载器仍可生成备用棋盘格。
 
 ### `TGAImage` 与 `TGAColor`
-`TGAImage` 是底层像素容器，内部按连续字节保存图像。它负责 TGA 格式、RLE 和翻转，不理解 UV、法线或材质。`TGAColor` 以 BGRA 顺序保存最多四个通道；着色器输出 RGB 时要注意与内部 BGR 顺序转换。
+`TGAImage` 是底层像素容器，内部按连续字节保存图像。它在临时图像中解码 TGA，按块校验并展开 RLE，统一原点后才替换旧像素。`TGAColor` 以 BGRA 顺序保存最多四个通道；着色器输出 RGB 时要注意与内部 BGR 顺序转换。
 
 ## 4. 场景与渲染目标类图
 
@@ -496,7 +517,12 @@ sequenceDiagram
     participant G as 着色器和光栅化器
     App->>S: add_model(path)
     S->>A: load_model(path)
-    A-->>S: Model 和只读贴图句柄
+    A->>A: 解析几何并记录 usemtl 区间
+    opt 有有效的三角形
+        A->>A: 绑定材质并汇总各通道的用途
+        A->>A: 复用仍存活的贴图或按需解码
+    end
+    A-->>S: 返回模型，仅接收有效几何
     App->>S: prepare(build)
     loop 请求发生变化
         App->>R: render(scene, request, context)
@@ -593,4 +619,4 @@ flowchart TD
 2. 在 `renderer.cpp` 从 `Renderer::render_frame` 跟到 `prepare_shadow`、`draw_main_pass` 和 `post_process`。
 3. 在 `pass_matrices.h`、`shaders.cpp`、`our_gl.cpp` 中追踪同一顶点和同一视口。线框分支在 `wireframe.cpp`。
 4. 在 `asset_loader.cpp` 看路径和弱引用，再到 `model.cpp` 看材质采样和回退。
-5. 以 `tests/renderer_test.cpp`、`tests/render_sessions_test.cpp` 和 `tests/asset_loader_test.cpp` 检查所有权、独立工作区与贴图寿命。
+5. 以 `tests/renderer_test.cpp`、`tests/render_sessions_test.cpp`、`tests/asset_loader_test.cpp`、`tests/asset_usage_test.cpp` 和 `tests/tga_loader_test.cpp` 检查所有权、独立工作区与贴图寿命。

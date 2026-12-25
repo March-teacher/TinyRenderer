@@ -12,9 +12,11 @@ namespace {
     }
 }
 
-bool Texture::load(const std::string& filename) {
-    loaded = image.read_tga_file(filename);
-    return loaded;
+bool Texture::load(const std::string& filename, std::size_t max_bytes) {
+    // 读取失败沿用旧的完整资源。新建对象首次失败时仍然无效。
+    if (!image.read_tga_file(filename, max_bytes)) return false;
+    loaded = true;
+    return true;
 }
 
 // 生成棋盘格贴图。resolution 是贴图的宽高（正方形），squares 是棋盘格的格子数。

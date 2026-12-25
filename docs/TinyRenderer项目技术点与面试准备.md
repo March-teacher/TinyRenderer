@@ -53,9 +53,11 @@ CLI / Viewer
 
 ### 1. OBJ/MTL 加载
 
-`AssetLoader::load_model` 逐行读取 OBJ：`v` 为位置，`vt` 为 UV，`vn` 为法线，`f` 为面，`l` 为折线，`mtllib/usemtl` 负责材质绑定。
+`AssetLoader::Import` 先读 `v/vt/vn`、面 `f` 和折线 `l`。默认不超过 16 MiB 的普通 OBJ 在内存中分行，先数记录以预留容量。大文件逐行解析。两种路径均用 `string_view` 分词，`from_chars` 要求完整消费数字并拒绝非有限分量。
 
-OBJ 索引是 1-based，并允许负数表示从数组末尾倒数。代码统一转成 0-based，缺失或非法属性用 `-1`。支持 `v/vt/vn`、`v//vn` 等形式。
+正索引从 1 起，负索引相对当前行前的属性数量。位置索引非法即放弃整个模型，UV 与法线索引缺失或越界时用 `-1`。支持 `v/vt/vn`、`v//vn` 等写法。
+
+`usemtl` 先记录三角形区间起点和名字。几何验证通过后才解析 `mtllib`，按名称表填充材质下标，最后汇总各材质实际需要的贴图。这样既支持后声明的材质库，也避免为未用材质解码。详见[资源加载与实测](asset-management.md)。
 
 多边形使用三角扇拆分：
 
@@ -354,7 +356,9 @@ bias = base_bias×(1+8×slope)
 
 ### TGA/PNG
 
-TGA 支持 RLE。PNG 编码器手工完成 signature、IHDR/IDAT/IEND、CRC-32、Adler-32 和 zlib/deflate stored block。stored block 只封装不压缩，因此格式正确、零依赖，但文件偏大。
+TGA 解码前核对通道、图像 ID、有效数据范围和单图展开预算。RLE 每包先检查剩余容量，再按重复包或原样包写入。临时图像完整解码并统一原点后才替换旧图。默认 256 MiB 约束单张文件贴图，场景总量另计。
+
+PNG 编码器手工完成 signature、IHDR/IDAT/IEND、CRC-32、Adler-32 和 zlib/deflate stored block。stored block 只封装不压缩，因此格式正确、零依赖，但文件偏大。
 
 ## 八、C++ 与工程技术点
 
@@ -484,6 +488,8 @@ SSAA 每子样本完整着色，能改善几何、纹理和 shader aliasing，�
 ### 16. 为什么贴图用共享指针，阴影图用借用指针？
 
 一张贴图可能服务于多个材质，最后一个持有者销毁后即可释放。`AssetLoader` 按文件的规范路径缓存弱引用，默认模型 27 份材质只触发 3 次贴图解码。阴影图由工作区明确拥有，本帧 `Lighting` 在绘制期间只借用该图。改变相机时可以直接复用，几何版本、单位光向或阴影图边长变化时重建。
+
+区分三个计数。`texture_decodes` 统计成功解码次数，`live_bytes` 统计可访问的唯一文件像素字节，`cache_entries` 可以包括已经过期的弱引用。导入内相同路径只尝试一次，失败可在下次导入重试。`prune_expired()` 清理过期路径，不会逐出活跃贴图。以 `--checker` 加载洛天依，27 个漫反射槽都跳过，程序化棋盘格仍然占用像素内存。
 
 `renderer.sessions` 在共享只读场景和独立工作区的前提下对照 256 帧并发结果。并发会话与单帧内分块绘制是两个独立的问题。
 

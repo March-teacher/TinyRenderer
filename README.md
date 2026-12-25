@@ -2,7 +2,7 @@
 
 一个用 C++20 编写的 CPU 软件光栅化渲染器，支持 OBJ / MTL、透视校正插值、Blinn-Phong、法线贴图、阴影与 SSAA。离线程序导出 PNG 或 TGA，Windows 预览器用 GDI 显示 CPU 生成的像素。渲染过程不依赖第三方渲染库。
 
-**光栅化正确性 · `fix/rasterization-correctness`**　实体、阴影与线框统一六面裁剪。共享边按左上规则归属，修复棋盘格被材质贴图覆盖的问题。
+**第四阶段 · [资源管理与加载优化](docs/asset-management.md)**　按面和材质选择贴图，场景内共享已解码的像素。离线运行时加 `--asset-stats` 可查看解码次数和文件贴图占用。
 
 [构建与运行](#快速开始) · [窗口操作](#窗口预览) · [分支迭代](#架构与渲染迭代) · [共享边对照](#验证共享边和裁剪) · [仓库首页](https://github.com/March-teacher/TinyRenderer)
 
@@ -24,6 +24,7 @@
 - [效果展示](#效果展示)
 - [快速开始](#快速开始)
   - [窗口预览](#窗口预览)
+  - [验证资源加载](#验证资源加载)
   - [验证共享边和裁剪](#验证共享边和裁剪)
 - [命令行参数](#命令行参数)
 - [渲染管线原理](#渲染管线原理)
@@ -73,15 +74,18 @@
 
 ### 架构与渲染迭代
 
-2026-12-21 同步。以下分支从键鼠交互版开始，按实际开发顺序递进。每行包含上一行的功能。测试数为 Windows x64 Release 下该版本的 CTest 通过数。
+更新于 2026-12-25。下表从键鼠交互版开始，按提交顺序列出各版本。序号表示提交顺序，架构路线中的第四阶段对应资源管理与加载优化。测试数为各版本在 Windows x64 Release 下通过的 CTest 用例数。
 
-| 顺序 | 版本 | 分支 | 本次新增 | 测试 | 改动对照 |
+| 顺序 | 版本 | 分支或提交 | 本次新增 | 测试 | 改动对照 |
 |---:|---|---|---|---:|---|
 | 1 | 工程基础 | [`feature/engineering-foundation`](https://github.com/March-teacher/TinyRenderer/tree/feature/engineering-foundation) | Windows 命令行支持中文路径，统一 OBJ、MTL、TGA 和 PNG 文件访问。离线默认输出和帮助同步为 1920×1080。 | 7/7 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/viewer-controls...feature/engineering-foundation) |
 | 2 | 着色优化 | [`perf/shader-optimization`](https://github.com/March-teacher/TinyRenderer/tree/perf/shader-optimization) | 按三角形复用切线空间计算，保留镜像 UV 的方向，退化时回退到插值法线。增加材质测试和固定轨迹基准。 | 9/9 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/engineering-foundation...perf/shader-optimization) |
 | 3 | 渲染管线重构 | [`refactor/render-pipeline`](https://github.com/March-teacher/TinyRenderer/tree/refactor/render-pipeline) | 按绘制阶段传递矩阵，拆分场景、帧请求、渲染器与工作区。两个并发会话共 256 帧颜色和深度匹配串行参考。 | 13/13 | [差异](https://github.com/March-teacher/TinyRenderer/compare/perf/shader-optimization...refactor/render-pipeline) |
-| 4 | 资源管理 | [`feature/asset-management`](https://github.com/March-teacher/TinyRenderer/tree/feature/asset-management) | 独立解析 OBJ 和 MTL，按规范路径共享只读贴图。洛天依的 27 份材质复用 3 张纹理，解码次数从 27 降到 3。 | 14/14 | [差异](https://github.com/March-teacher/TinyRenderer/compare/refactor/render-pipeline...feature/asset-management) |
-| 5 | 光栅化正确性 | [`fix/rasterization-correctness`](https://github.com/March-teacher/TinyRenderer/tree/fix/rasterization-correctness) | 实体、阴影与线框统一六面裁剪。共享边按左上规则归属，修复棋盘格被材质贴图覆盖的问题。 | 17/17 | [差异](https://github.com/March-teacher/TinyRenderer/compare/feature/asset-management...fix/rasterization-correctness) |
+| 4 | 资源管理 | [`215a4c6`](https://github.com/March-teacher/TinyRenderer/tree/215a4c6cbef5be0c24f59b7e1bc077d4a3be4d22) | 独立解析 OBJ 和 MTL，按规范路径共享只读贴图。洛天依的 27 份材质复用 3 张纹理，解码次数从 27 降到 3。 | 14/14 | [差异](https://github.com/March-teacher/TinyRenderer/compare/646fc0cae08fbed4b26e94c4ae97127402cfe32f...215a4c6cbef5be0c24f59b7e1bc077d4a3be4d22) |
+| 5 | 光栅化正确性 | [`fix/rasterization-correctness`](https://github.com/March-teacher/TinyRenderer/tree/fix/rasterization-correctness) | 实体、阴影与线框统一六面裁剪。共享边按左上规则归属，修复棋盘格被材质贴图覆盖的问题。 | 17/17 | [差异](https://github.com/March-teacher/TinyRenderer/compare/215a4c6cbef5be0c24f59b7e1bc077d4a3be4d22...153d055b139601fc1d6e4a0a822aeb347fa96ecb) |
+| 6 | 加载优化 | [`feature/asset-management`](https://github.com/March-teacher/TinyRenderer/tree/feature/asset-management) | 按需绑定贴图，回收失效索引，优化 OBJ 读取和 TGA 解码。新增 `--asset-stats` 统计、加载基准和 3 个测试。 | 20/20 | [差异](https://github.com/March-teacher/TinyRenderer/compare/153d055b139601fc1d6e4a0a822aeb347fa96ecb...feature/asset-management) |
+
+本机 Windows x64 Release 下，洛天依单次加载的中位耗时从 578.92 ms 降至 131.98 ms。数据仅覆盖资源加载阶段。[查看测量方法、缓存行为与限制](docs/asset-management.md)
 
 `feature/async-rendering` 仅预留分支。当前窗口按需同步渲染，单帧内部仍按顺序绘制。多会话测试验证了独立工作区可以并发使用。
 
@@ -127,6 +131,7 @@
 - 多边形面的扇形三角化；凹多边形可能处理不正确，建议导出模型时先三角化
 - MTL 材质库：`Kd` / `Ks` / `Ns` / `map_Kd` / `map_Ks` / `map_Bump`，逐面材质归属
 - 贴图按命名约定自动发现（`*_diffuse.tga` / `*_nm_tangent.tga` / `*_nm.tga` / `*_spec.tga`）
+- 对实际使用的材质按通道加载贴图，同一场景共享只读像素。默认单张文件贴图展开上限 256 MiB，可用 `AssetLoadOptions` 调整
 - 模型缺少法线时自动生成**面积加权平滑法线**
 - **多模型场景**：整体统一归一化，保持模型之间的相对位置
 
@@ -282,7 +287,7 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 
 分项时间均为毫秒。阴影包含光照参数准备和缓存检查或重建，主趟含相机设置、清屏和绘制，后处理含深度可视化和降采样。前三项合计为渲染耗时。显示单列统计补行、操作栏合成和 GDI 提交。按 `P` 或 `H` 只更新界面，不触发场景渲染。
 
-在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 17 项测试，无需打开交互窗口。其中两个 GDI 测试只在 Windows 构建。
+在仓库根目录运行 `ctest --test-dir build\cmake-vs -C Release --output-on-failure`。Windows 下共有 20 项测试，无需打开交互窗口。其中两个 GDI 测试只在 Windows 构建。
 
 - `viewer.orbit_camera` 验证相机旋转、极点保护、缩放和通过真实投影矩阵得到的平移像素数。
 - `viewer.camera_input` 重放点按、长按、反向组合键、加速、自动环绕和手动接管，检查长帧位移上限。
@@ -299,10 +304,28 @@ CMake 生成的 Visual Studio 工程中，`renderer` 使用默认调试参数 `o
 - `renderer.sessions` 在同一只读场景上并行运行两个会话，逐字节对照串行生成的 256 帧颜色和附加深度结果。
 - `renderer.api` 对照七种模式的新旧入口，验证图像所有权、场景副本和非法相机请求对缓存的影响。
 - `renderer.asset_loader` 用小型自制素材验证相对路径、贴图共享、引用释放、失败重试、场景隔离和强制棋盘格。
+- `renderer.asset_usage` 验证两种 OBJ 读法、材质后声明、混合 UV、损坏贴图回退、预算和弱引用清理。
+- `renderer.asset_sample` 用洛天依核对首次加载、第二个模型复用和强制棋盘格的解码次数与字节数。
+- `renderer.tga_loader` 使用手工构造的字节流，覆盖四种原点、跨块数据包、截断文件和重载失败后旧像素的有效性。
 - `renderer.tangent_frame` 用已知方向和独立的矩阵求逆解检查切线标架，覆盖镜像、剪切、绕序、尺度变化与退化回退。
 - `renderer.phong_normals` 生成小型 OBJ、MTL 和 TGA，检查同一着色器切换材质、贴图空间、缺失 UV 和法线贴图开关时的光照结果。
 
 在键鼠交互版本中，Windows 的 Debug 和 Release 均通过 7 项测试。实际窗口另检查了自动环绕接管、按钮点选、鼠标拖动、全屏与帮助的退出顺序。26 张固定机位截图与同参数的命令行 PNG 逐字节一致，复现方法见[截图对照](docs/demo.md#对照预览截图与命令行结果)。
+
+### 验证资源加载
+
+在仓库根目录使用上面 CMake 生成的程序。`--asset-stats` 将文件贴图统计写入标准错误流。
+
+```powershell
+$exe = ".\build\cmake-vs\Release\renderer.exe"
+$obj = "obj/luotianyi/luotianyi.obj"
+& $exe $obj --mmd -w 256 -H 192 --ssaa 1 --asset-stats -o build/plain.png
+& $exe $obj --mmd -w 256 -H 192 --ssaa 1 --asset-stats --checker -o build/checker.png
+cmake --build build/cmake-vs --config Release --target asset_benchmark
+.\build\cmake-vs\Release\asset_benchmark.exe 2> build/asset-load.log
+```
+
+普通模式下，27 份材质共享 3 张贴图，成功解码 3 次、复用 24 次，文件像素共 9 MiB。棋盘格模式下，27 个漫反射槽都可以跳过，文件贴图解码为 0。程序化图案另占内存。查看[两层缓存、单图预算与基准结果](docs/asset-management.md)。
 
 ### 验证共享边和裁剪
 
@@ -420,6 +443,7 @@ renderer
 | `--no-normal-map` | 关闭法线贴图 | 开启 |
 | `--no-spec` | 关闭高光 | 开启 |
 | `--shininess <值>` | 覆盖材质的高光指数 `Ns` | 用材质值 |
+| `--asset-stats` | 输出解码、复用、跳过、失败、活跃文件贴图数与像素字节数。单独传入时使用默认模型和 MMD 预设 | 关 |
 | `--checker` | 给 UV 完整的面强制使用棋盘格，覆盖材质和模型漫反射贴图，保留法线与高光 | 关 |
 | `--mmd` | 环境光设为 `0.62`，关闭高光、阴影和背面剔除 | 无参数运行时启用 |
 
@@ -614,7 +638,7 @@ Project1/
 ├── tgaimage.h/cpp  TGA 图像的读写（含 RLE 编解码）
 ├── image_io.h/cpp  按后缀分发的图像保存；内含零依赖 PNG 编码器
 ├── texture.h/cpp   贴图采样：双线性插值、repeat 环绕、法线贴图解码、程序化棋盘格
-├── asset_loader.*  解析 OBJ、MTL，按规范路径复用只读贴图
+├── asset_loader.*  校验 OBJ、绑定 MTL，按需解码并复用只读贴图
 ├── model.h/cpp     网格与材质查询、法线生成、包围盒与变换
 ├── scene.h/cpp     管理模型集合和几何版本，整体归一化，按需添加地板
 ├── render_options.h   SceneBuildOptions、FrameRequest、ShaderMode 和兼容参数
@@ -671,7 +695,7 @@ int main() {
 - `snapshot` 和 `depth` 由调用方持有。`preview` 借用工作区，下一次使用同一工作区渲染前要保留的图像需先复制。线框传入 `depth_out` 时得到空图。
 - 相机和光源分别创建 [PassMatrices](Project1/pass_matrices.h)。顶点和线框调用 `pass.clip(world)`，实体裁剪后由 `rasterize` 读取同一份视口。主相机无需恢复任何全局状态。
 - 多个会话可以并发读取已准备好的场景。各自使用独立的工作区、请求和深度输出，绘制期间保持几何与材质不变。窗口仍同步按需绘制，单帧内部仍按顺序提交三角形。
-- 同一场景的 [AssetLoader](Project1/asset_loader.h) 复用活跃的只读贴图。`mtllib` 相对 OBJ 查找，`map_*` 相对实际打开的 MTL 查找。洛天依模型的 27 份材质共用 3 张贴图。缓存不保存失败结果，也不延长像素寿命。模型仍持有贴图时替换磁盘文件，请重新加载到一个新场景中。
+- 同一场景的 [AssetLoader](Project1/asset_loader.h) 复用活跃的只读贴图。`mtllib` 相对 OBJ 查找，`map_*` 相对实际打开的 MTL 查找。洛天依模型的 27 份材质共用 3 张贴图。一次导入内合并重复失败请求，下次导入可重试。场景内的弱引用不会延长像素寿命。模型仍持有贴图时替换磁盘文件，请重新加载到一个新场景中。
 - 原有 `RenderOptions` 和两种 `Scene::render` 调用仍可使用。旧式矩阵全局量已移除，自定义着色器需要实现 `vertex(const PassMatrices&, int, int)`。
 
 `main.cpp` 保留了 `line1`、`line2`、`line3` 三个教学版本，依次演示固定步长采样、以 x 为参数和交换主轴。

@@ -8,6 +8,7 @@
 // 在本项目里，TGAImage 不只负责 .tga 文件。它也是整个软件渲染器的帧缓冲：
 // 光栅化器把每个像素写进 TGAImage，最后 image_io.cpp 再把它保存成 PNG 或 TGA。
 // ─────────────────────────────────────────────────────────────────────────────
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <span>
@@ -58,9 +59,11 @@ struct TGAImage {
     // 渲染帧固定使用 BGR24。调整有效长度时保留容量，再用本帧背景覆盖旧像素。
     void reset_rgb(int width, int height, TGAColor background = {});
 
-    // 读写 TGA 文件。write_tga_file 默认做垂直翻转，是为了让输出文件在常见看图软件中
-    // 与渲染器内部坐标显示一致；rle=true 时会使用 TGA 的简单游程压缩。
-    bool read_tga_file(const std::string filename);
+    // 预算只限制单个文件展开后的像素，默认可容纳一张 8192² 的 RGBA 贴图。
+    // 先在独立图像中解码，成功后再发布。超出预算、格式错误或文件截断时保留原图。
+    static constexpr std::size_t default_decode_limit = 256ull * 1024 * 1024;
+    bool read_tga_file(const std::string& filename, std::size_t max_bytes = default_decode_limit);
+    // 通过图像描述符声明垂直方向。rle=true 时使用游程压缩。
     bool write_tga_file(const std::string filename, const bool vflip = true, const bool rle = true) const;
 
     // 整图翻转，主要用于处理不同图片文件的原点方向差异。
@@ -80,7 +83,7 @@ struct TGAImage {
 private:
     // RLE 是 Run-Length Encoding（游程编码）：把连续相同像素压缩成"重复次数 + 像素"。
     // TGA 的 RLE 规则很简单，适合教学项目自己实现。
-    bool load_rle_data(std::ifstream& in);
+    bool load_rle_data(std::ifstream& in, std::streamoff available);
     bool unload_rle_data(std::ofstream& out) const;
     int w = 0, h = 0;
     std::uint8_t bpp = 0;

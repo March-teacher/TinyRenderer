@@ -96,6 +96,7 @@ namespace {
             "      --no-normal-map     关闭法线贴图（用于对比法线贴图带来的细节）\n"
             "      --no-spec           关闭高光\n"
             "      --shininess <值>    覆盖材质的高光指数 Ns\n"
+            "      --asset-stats       打印贴图解码、命中、跳过、失败和活跃像素字节数\n"
             "      --checker           强制使用程序化棋盘格作为漫反射贴图\n"
             "      --mmd               MMD 材质兼容预设：柔和环境光、无写实高光/阴影、双面显示\n"
             "\n"
@@ -163,6 +164,7 @@ static int renderer_main(int argc, char** argv) try {
     std::string depth_output;
     std::vector<std::string> model_paths;
     bool force_checker = false;
+    bool show_assets = false;
 
     // 取下一个参数作为选项的值；缺失时报错退出
     auto need_value = [&](int& i, const char* flag) -> const char* {
@@ -192,6 +194,7 @@ static int renderer_main(int argc, char** argv) try {
         else if (a == "--no-normal-map") opt.normal_map = false;
         else if (a == "--no-spec")       opt.spec = false;
         else if (a == "--shininess")     opt.shininess = std::atof(need_value(i, "--shininess"));
+        else if (a == "--asset-stats") show_assets = true;
         else if (a == "--checker")       force_checker = true;
         else if (a == "--mmd")           apply_mmd_preset(opt);
         else if (a == "--eye")    { if (!parse_vec3(need_value(i, "--eye"),    opt.eye))    { std::cerr << "[错误] --eye 格式应为 x,y,z" << std::endl; return 1; } }
@@ -211,7 +214,7 @@ static int renderer_main(int argc, char** argv) try {
         else model_paths.push_back(a);
     }
 
-    if (model_paths.empty() && argc == 1) {
+    if (model_paths.empty() && (argc == 1 || (argc == 2 && show_assets))) {
         model_paths.push_back(default_model_path);
         apply_mmd_preset(opt);
     }
@@ -248,6 +251,14 @@ static int renderer_main(int argc, char** argv) try {
         return 1;
     }
 
+    if (show_assets) {
+        // 统计整个场景的文件贴图。程序化棋盘格、地板和渲染工作区都不计入像素字节数。
+        const auto assets = scene.asset_stats();
+        std::cerr << "[assets] decodes=" << assets.texture_decodes
+                  << " hits=" << assets.texture_hits << " skipped=" << assets.skipped_maps
+                  << " failures=" << assets.texture_failures << " live=" << assets.live_textures
+                  << " bytes=" << assets.live_bytes << '\n';
+    }
     scene.prepare(build);
 
     // ── 渲染 ──────────────────────────────────────────────────────────────

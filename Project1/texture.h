@@ -13,6 +13,7 @@
 // 约定：uv 采用 OBJ / OpenGL 的习惯，(0,0) 在贴图左下角，(1,1) 在右上角。
 //       TGAImage 加载后第 0 行在顶部，sample() 通过 1-v 转换到该行序。
 // ─────────────────────────────────────────────────────────────────────────────
+#include <cstddef>
 #include <string>
 #include "tgaimage.h"
 #include "geometry.h"
@@ -22,9 +23,8 @@ class Texture {
     bool     loaded = false;
 
 public:
-    // 从磁盘加载 TGA 贴图。失败时不抛异常、只返回 false，
-    // 调用方（Model）据此回落到材质颜色或程序化贴图。
-    bool load(const std::string& filename);
+    // 文件或格式错误返回 false 并保留旧图。加载器只缓存成功解码的资源。
+    bool load(const std::string& filename, std::size_t max_bytes = TGAImage::default_decode_limit);
 
     // 生成程序化棋盘格：给没有任何贴图的模型兜底。
     // 棋盘格能让 uv 的走向、拉伸和接缝一眼可见，本身也是个好用的调试图案。
@@ -34,6 +34,7 @@ public:
     bool valid() const { return loaded; }
     int  width()  const { return image.width(); }
     int  height() const { return image.height(); }
+    std::size_t pixel_bytes() const { return image.pixels().size(); }
 
     // 双线性采样，返回归一化到 [0,1] 的 RGB。
     // uv 超出 [0,1] 时按 repeat 环绕。贴图无效时返回洋红色以便一眼看出问题。

@@ -1,12 +1,46 @@
-#include <iostream>
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <filesystem>
+#include <iostream>
 #include <stdexcept>
+#include <utility>
 #include "tgaimage.h"
 
-TGAImage::TGAImage(const int w, const int h, const int bpp, TGAColor c) : w(w), h(h), bpp(bpp), data(w* h* bpp, 0) {
-    // 当前调用方基本都传默认黑色，所以这里先只分配并清零 data。
-    // 参数 c 保留为接口扩展点：以后如果想构造时填充背景色，可以在这里统一实现。
+namespace {
+    // 老式 TGA 没有尾部。带 2.0 签名时，像素最晚在扩展区、开发者区或尾部之前结束。
+    // 否则截断的最后一个数据包可能把尾部的零字节当成缺失的颜色。
+    std::streamoff pixel_end(std::ifstream& in, std::streamoff length) {
+        constexpr char signature[] = "TRUEVISION-XFILE.";
+        constexpr std::streamoff footer_size = 8 + sizeof(signature);
+        if (length < footer_size) return length;
+        auto end = length - footer_size;
+        std::uint32_t offsets[2];
+        char tag[sizeof(signature)];
+        if (!in.seekg(end) || !in.read(reinterpret_cast<char*>(offsets), sizeof(offsets)) ||
+            !in.read(tag, sizeof(tag))) return -1;
+        if (std::memcmp(tag, signature, sizeof(tag))) return length;
+        for (const auto offset : offsets) {
+            if (offset > length - footer_size) return -1;
+            if (offset != 0 && offset < end) end = offset;
+        }
+        return end;
+    }
+}
+
+TGAImage::TGAImage(const int w, const int h, const int bpp, TGAColor c) {
+    // 先验证格式和乘积，再转成字节数。空图请用默认构造函数。
+    if (w <= 0 || h <= 0 || (bpp != GRAYSCALE && bpp != RGB && bpp != RGBA) ||
+        static_cast<std::size_t>(w) > data.max_size() / bpp / h)
+        throw std::invalid_argument("Invalid image dimensions or format");
+    this->w = w;
+    this->h = h;
+    this->bpp = static_cast<std::uint8_t>(bpp);
+    data.resize(static_cast<std::size_t>(w) * h * bpp);
+    if (std::any_of(c.bgra, c.bgra + bpp, [](auto v) { return v != 0; })) {
+        for (std::size_t i = 0; i < data.size(); i += bpp)
+            std::memcpy(data.data() + i, c.bgra, bpp);
+    }
 }
 
 void TGAImage::reset_rgb(int width, int height, TGAColor background) {
@@ -26,112 +60,103 @@ void TGAImage::reset_rgb(int width, int height, TGAColor background) {
         std::memcpy(data.data() + y * row, data.data(), row);
 }
 
-bool TGAImage::read_tga_file(const std::string filename) {
-    std::ifstream in;
-    in.open(std::filesystem::path(std::u8string(filename.begin(), filename.end())),
-            std::ios::binary);
-    if (!in.is_open()) {
-        std::cerr << "can't open file " << filename << "\n";
+bool TGAImage::read_tga_file(const std::string& filename, std::size_t max_bytes) {
+    // 先核对头部和文件长度，再按解码后的像素数分配。ID 位于 18 字节头部之后。
+    std::ifstream in(std::filesystem::path(std::u8string(filename.begin(), filename.end())),
+                     std::ios::binary | std::ios::ate);
+    if (!in) {
+        std::cerr << "can't open file " << filename << '\n';
         return false;
     }
-    TGAHeader header;
-    in.read(reinterpret_cast<char*>(&header), sizeof(header));
-    if (!in.good()) {
-        std::cerr << "an error occured while reading the header\n";
+    const std::streamoff length = in.tellg();
+    TGAHeader header{};
+    if (!in.seekg(0) || !in.read(reinterpret_cast<char*>(&header), sizeof(header))) return false;
+    const bool gray = header.datatypecode == 3 || header.datatypecode == 11;
+    const bool color = header.datatypecode == 2 || header.datatypecode == 10;
+    const bool rle = header.datatypecode == 10 || header.datatypecode == 11;
+    if (header.colormaptype != 0 || (header.imagedescriptor & 0xc0) != 0 ||
+        !header.width || !header.height || (!gray && !color) ||
+        (gray && header.bitsperpixel != 8) ||
+        (color && header.bitsperpixel != 24 && header.bitsperpixel != 32)) return false;
+
+    TGAImage next;
+    next.w = header.width;
+    next.h = header.height;
+    next.bpp = header.bitsperpixel / 8;
+    const std::size_t pixels = static_cast<std::size_t>(next.w) * next.h;
+    if (pixels > std::min(max_bytes, next.data.max_size()) / next.bpp) {
+        std::cerr << "  [警告] 贴图解码超过单图字节预算 " << max_bytes << " " << filename << '\n';
         return false;
     }
-    w = header.width;
-    h = header.height;
-    // TGA 文件头记录的是 bits per pixel，这里换成每像素字节数，方便后续索引。
-    bpp = header.bitsperpixel >> 3;
-    if (w <= 0 || h <= 0 || (bpp != GRAYSCALE && bpp != RGB && bpp != RGBA)) {
-        std::cerr << "bad bpp (or width/height) value\n";
+    const std::size_t bytes = pixels * next.bpp;
+    // 即使每个包都重复 128 次，也至少需要一个包头和一个像素。拒绝明显截断的输入。
+    const std::streamoff start = sizeof(header) + header.idlength;
+    const auto minimum = rle ? ((pixels - 1) / 128 + 1) * (next.bpp + 1) : bytes;
+    const auto end = pixel_end(in, length);
+    if (end < start || static_cast<std::uint64_t>(end - start) < minimum || !in.seekg(start))
+        return false;
+
+    next.data.resize(bytes);
+    if (rle) {
+        if (!next.load_rle_data(in, end - start)) return false;
+    } else if (!in.read(reinterpret_cast<char*>(next.data.data()), static_cast<std::streamsize>(bytes))) {
         return false;
     }
-    size_t nbytes = bpp * w * h;
-    data = std::vector<std::uint8_t>(nbytes, 0);
-    if (3 == header.datatypecode || 2 == header.datatypecode) {
-        // 2 = 未压缩真彩，3 = 未压缩灰度；像素数据可直接整块读入。
-        in.read(reinterpret_cast<char*>(data.data()), nbytes);
-        if (!in.good()) {
-            std::cerr << "an error occured while reading the data\n";
-            return false;
-        }
-    }
-    else if (10 == header.datatypecode || 11 == header.datatypecode) {
-        // 10/11 = RLE 压缩版本，需要按包头逐段解码。
-        if (!load_rle_data(in)) {
-            std::cerr << "an error occured while reading the data\n";
-            return false;
-        }
-    }
-    else {
-        std::cerr << "unknown file format " << (int)header.datatypecode << "\n";
-        return false;
-    }
-    // TGA 的图像原点可以在左下或左上，也可以左右镜像。
-    // 为了让后续渲染逻辑只面对一种内部行序，读取后统一到"第 0 行在顶部"。
-    if (!(header.imagedescriptor & 0x20))           // 检测第五位
-        flip_vertically();
-	if (header.imagedescriptor & 0x10)              // 检测第四位
-        flip_horizontally();
+
+    // 文件原点可能在任意角。统一为第 0 行在顶部、第 0 列在左侧后才替换旧图。
+    if (!(header.imagedescriptor & 0x20)) next.flip_vertically();
+    if (header.imagedescriptor & 0x10) next.flip_horizontally();
+    *this = std::move(next);
     std::cerr << w << "x" << h << "/" << bpp * 8 << "\n";
     return true;
 }
 
-bool TGAImage::load_rle_data(std::ifstream& in) {
-    size_t pixelcount = w * h;
-    size_t currentpixel = 0;
-    size_t currentbyte = 0;
-    TGAColor colorbuffer;
-    do {
-        std::uint8_t chunkheader = 0;
-        chunkheader = in.get();
-        if (!in.good()) {
-            std::cerr << "an error occured while reading the data\n";
-            return false;
+bool TGAImage::load_rle_data(std::ifstream& in, std::streamoff available) {
+    // 包最多包含 128 个四通道像素。跨块时只搬动当前包的尾部，无需缓存整个压缩文件。
+    std::array<std::uint8_t, 64 * 1024> buffer;
+    std::size_t begin = 0, end = 0;
+    const auto take = [&](std::size_t count) -> const std::uint8_t* {
+        if (end - begin < count) {
+            const std::size_t tail = end - begin;
+            if (tail) std::memmove(buffer.data(), buffer.data() + begin, tail);
+            const auto chunk = std::min<std::streamoff>(available, buffer.size() - tail);
+            if (chunk <= 0 || !in.read(reinterpret_cast<char*>(buffer.data() + tail), chunk))
+                return nullptr;
+            available -= chunk;
+            begin = 0;
+            end = tail + static_cast<std::size_t>(chunk);
+            if (end < count) return nullptr;
         }
-        if (chunkheader < 128) {
-            // raw packet：接下来有 chunkheader+1 个不同像素，逐个读入。
-            chunkheader++;
-            for (int i = 0; i < chunkheader; i++) {
-                in.read(reinterpret_cast<char*>(colorbuffer.bgra), bpp);
-                if (!in.good()) {
-                    std::cerr << "an error occured while reading the header\n";
-                    return false;
-                }
-                for (int t = 0; t < bpp; t++)
-                    data[currentbyte++] = colorbuffer.bgra[t];
-                currentpixel++;
-                if (currentpixel > pixelcount) {
-                    std::cerr << "Too many pixels read\n";
-                    return false;
-                }
-            }
+        const auto* bytes = buffer.data() + begin;
+        begin += count;
+        return bytes;
+    };
+
+    std::size_t written = 0;
+    while (written < data.size()) {
+        const auto* tag = take(1);
+        if (!tag) return false;
+        const bool repeat = (*tag & 0x80) != 0;
+        const std::size_t bytes = ((*tag & 0x7f) + 1) * bpp;
+        // 在写入之前核对剩余容量，不能让超长包越过图像末尾。
+        if (bytes > data.size() - written) return false;
+        const auto* source = take(repeat ? bpp : bytes);
+        if (!source) return false;
+        auto* out = data.data() + written;
+        if (!repeat) {
+            std::memcpy(out, source, bytes);
+        } else {
+            for (std::size_t i = 0; i < bytes; i += bpp)
+                std::memcpy(out + i, source, bpp);
         }
-        else {
-            // run-length packet：接下来只存一个像素，要重复 chunkheader-127 次。
-            chunkheader -= 127;
-            in.read(reinterpret_cast<char*>(colorbuffer.bgra), bpp);
-            if (!in.good()) {
-                std::cerr << "an error occured while reading the header\n";
-                return false;
-            }
-            for (int i = 0; i < chunkheader; i++) {
-                for (int t = 0; t < bpp; t++)
-                    data[currentbyte++] = colorbuffer.bgra[t];
-                currentpixel++;
-                if (currentpixel > pixelcount) {
-                    std::cerr << "Too many pixels read\n";
-                    return false;
-                }
-            }
-        }
-    } while (currentpixel < pixelcount);
+        written += bytes;
+    }
     return true;
 }
 
 bool TGAImage::write_tga_file(const std::string filename, const bool vflip, const bool rle) const {
+    // 文件头只有 16 位宽高，在打开输出文件前拒绝不能表示的尺寸。
+    if (data.empty() || w > 65535 || h > 65535) return false;
     // 这三个区域是 TGA 2.0 的尾部信息。本项目不使用开发者区/扩展区，
     // 但写入标准 footer 能让部分查看器更稳妥地识别文件。
     constexpr std::uint8_t developer_area_ref[4] = { 0, 0, 0, 0 };
@@ -146,9 +171,9 @@ bool TGAImage::write_tga_file(const std::string filename, const bool vflip, cons
         return false;
     }
     TGAHeader header = {};
-    header.bitsperpixel = bpp << 3;
-    header.width = w;
-    header.height = h;
+    header.bitsperpixel = static_cast<std::uint8_t>(bpp << 3);
+    header.width = static_cast<std::uint16_t>(w);
+    header.height = static_cast<std::uint16_t>(h);
     header.datatypecode = (bpp == GRAYSCALE ? (rle ? 11 : 3) : (rle ? 10 : 2));
     // vflip=true 时写成左下原点，兼容 tinyrenderer 原始习惯；
     // vflip=false 时写成左上原点，更接近常见 UI/图片坐标。
@@ -156,7 +181,7 @@ bool TGAImage::write_tga_file(const std::string filename, const bool vflip, cons
     out.write(reinterpret_cast<const char*>(&header), sizeof(header));
     if (!out.good()) goto err;
     if (!rle) {
-        out.write(reinterpret_cast<const char*>(data.data()), w * h * bpp);
+        out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
         if (!out.good()) goto err;
     }
     else if (!unload_rle_data(out)) goto err;
@@ -174,11 +199,11 @@ err:
 
 bool TGAImage::unload_rle_data(std::ofstream& out) const {
     const std::uint8_t max_chunk_length = 128;
-    size_t npixels = w * h;
-    size_t curpix = 0;
+    const std::size_t npixels = static_cast<std::size_t>(w) * h;
+    std::size_t curpix = 0;
     while (curpix < npixels) {
-        size_t chunkstart = curpix * bpp;
-        size_t curbyte = curpix * bpp;
+        std::size_t chunkstart = curpix * bpp;
+        std::size_t curbyte = curpix * bpp;
         std::uint8_t run_length = 1;
         bool raw = true;
         // 尝试从当前位置向后看，判断这一段更适合写成 raw packet 还是 run-length packet。
@@ -226,19 +251,25 @@ void TGAImage::set(int x, int y, const TGAColor& c) {
 }
 
 void TGAImage::flip_horizontally() {
-    // 左右翻转：第 i 列与第 w-1-i 列交换，每个颜色通道都要交换。
-    for (int i = 0; i < w / 2; i++)
-        for (int j = 0; j < h; j++)
-            for (int b = 0; b < bpp; b++)
-                std::swap(data[(i + j * w) * bpp + b], data[(w - 1 - i + j * w) * bpp + b]);
+    const std::size_t stride = static_cast<std::size_t>(w) * bpp;
+    for (int y = 0; y < h; ++y) {
+        auto* row = data.data() + y * stride;
+        for (int x = 0; x < w / 2; ++x) {
+            auto* left = row + x * bpp;
+            auto* right = row + stride - (x + 1) * bpp;
+            std::swap_ranges(left, left + bpp, right);
+        }
+    }
 }
 
 void TGAImage::flip_vertically() {
-    // 上下翻转：第 j 行与第 h-1-j 行交换。
-    for (int i = 0; i < w; i++)
-        for (int j = 0; j < h / 2; j++)
-            for (int b = 0; b < bpp; b++)
-                std::swap(data[(i + j * w) * bpp + b], data[(i + (h - 1 - j) * w) * bpp + b]);
+    // 一次交换两条连续扫描行，避免逐列访问时每个像素都跨过整行。
+    const std::size_t stride = static_cast<std::size_t>(w) * bpp;
+    for (int y = 0; y < h / 2; ++y) {
+        auto* top = data.data() + y * stride;
+        auto* bottom = data.data() + (h - 1 - y) * stride;
+        std::swap_ranges(top, top + stride, bottom);
+    }
 }
 
 int TGAImage::width() const {

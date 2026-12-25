@@ -136,6 +136,19 @@ if(BUILD_TESTING)
     add_test(NAME renderer.asset_loader COMMAND asset_loader_test
              WORKING_DIRECTORY "$<TARGET_FILE_DIR:asset_loader_test>")
 
+    # 自制素材写在构建目录。真实素材测试只读仓库内的默认模型。
+    add_executable(asset_usage_test tests/asset_usage_test.cpp)
+    target_link_libraries(asset_usage_test PRIVATE tinyrenderer_lib)
+    add_test(NAME renderer.asset_usage COMMAND asset_usage_test
+             WORKING_DIRECTORY "$<TARGET_FILE_DIR:asset_usage_test>")
+    add_test(NAME renderer.asset_sample COMMAND asset_usage_test sample
+             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_executable(tga_loader_test tests/tga_loader_test.cpp)
+    target_link_libraries(tga_loader_test PRIVATE tinyrenderer_lib)
+    add_test(NAME renderer.tga_loader COMMAND tga_loader_test
+             WORKING_DIRECTORY "$<TARGET_FILE_DIR:tga_loader_test>")
+
     # 只有隔离性测试需要启动工作线程。渲染库自身不保留线程或全局工作区。
     find_package(Threads REQUIRED)
     add_executable(render_sessions_test tests/render_sessions_test.cpp)
@@ -157,6 +170,10 @@ endif()
 # 单独构建性能对照程序。计时受运行环境影响，不把耗时阈值作为 CTest 通过条件。
 add_executable(render_benchmark EXCLUDE_FROM_ALL benchmarks/render_benchmark.cpp)
 target_link_libraries(render_benchmark PRIVATE tinyrenderer_lib)
+
+# 只测 OBJ 导入，分别统计首次加载、保留模型后复用贴图和强制棋盘格三组。
+add_executable(asset_benchmark EXCLUDE_FROM_ALL benchmarks/asset_benchmark.cpp)
+target_link_libraries(asset_benchmark PRIVATE tinyrenderer_lib)
 
 # 用同一条相机路径比较不同构建的 Phong 帧。基准数据和参考像素都无需随源码分发。
 add_executable(shader_benchmark EXCLUDE_FROM_ALL benchmarks/shader_benchmark.cpp)

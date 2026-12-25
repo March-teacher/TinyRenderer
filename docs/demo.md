@@ -80,6 +80,19 @@ $capture = Get-ChildItem -File .\captures\frame-*.png | Sort-Object LastWriteTim
 
 UV 视图用于检查纹理坐标，法线视图用于观察方向，深度图用于检查遮挡。它们是排查问题的辅助工具，不等同于自动化正确性测试。
 
+## 演示资源复用
+
+用 `build.bat` 生成的离线程序，在仓库根目录运行。观察控制台的 `[assets]` 行和输出的两张图片。
+
+```powershell
+New-Item -ItemType Directory -Force build/asset-demo | Out-Null
+$obj = "obj/luotianyi/luotianyi.obj"
+.\renderer.exe $obj --mmd -w 256 -H 192 --ssaa 1 --asset-stats -o build/asset-demo/plain.png
+.\renderer.exe $obj --mmd -w 256 -H 192 --ssaa 1 --asset-stats --checker -o build/asset-demo/checker.png
+```
+
+第一张保留角色原色，`decodes=3 hits=24`。第二张显示棋盘格，`decodes=0` 且 `skipped=27`。换成 `african_head` 时要保留法线和高光两张图，开启棋盘格也应有两次解码。[查看混合 UV 规则与基准方法](asset-management.md)
+
 ## 光栅化回归
 
 使用前面构建的 `renderer.exe`，在仓库根目录运行。样例写入 `build/raster-demo`。远处三角形要关闭自动归一化，避免被移回可见范围。
@@ -124,4 +137,4 @@ README 中的 `demo-luotianyi.png` 是本次整理时由当前源码生成的结
 
 键位以当前构建的 `viewer.exe --help` 为准。复测时记录代码版本、构建配置、模型列表、采样和相机参数。
 
-Windows 下 17 项 CTest 覆盖六面裁剪、左上规则、透视插值、相机、输入、显示、渲染视图、缓存、标架、材质、帧请求、矩阵隔离、接口兼容与贴图共享。实际窗口消息和 F12 文件对照需单独验证。两条入口共用渲染核心，结果一致仍可能遗漏共同的着色错误。切线标架测试另用矩阵解作参考，光栅化测试用原始齐次坐标反算像素权重。工作区复用的性能采样见 [render_benchmark](../README.md#复测渲染性能)。
+Windows 下 20 项 CTest 覆盖六面裁剪、左上规则、透视插值、相机、输入、显示、渲染视图、缓存、标架、材质、帧请求、矩阵隔离、接口兼容、资源生命周期和 TGA 解码边界。实际窗口消息和 F12 文件对照需单独验证。两条入口共用渲染核心，结果一致仍可能遗漏共同的着色错误。切线标架测试另用矩阵解作参考，光栅化测试用原始齐次坐标反算像素权重。工作区复用的性能采样见 [render_benchmark](../README.md#复测渲染性能)。

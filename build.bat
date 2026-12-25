@@ -48,7 +48,7 @@ REM --- Compiler flags ---------------------------------------------------------
 REM  /std:c++20  match the language level configured in Project1.vcxproj
 REM  /utf-8      the sources are UTF-8 and contain Chinese comments; without
 REM              this MSVC guesses the local code page and warns / mis-parses
-REM  /EHsc       standard C++ exception model (the OBJ parser uses std::stoi)
+REM  /EHsc       standard C++ exception model for the application and library
 set "COMMON=/nologo /std:c++20 /utf-8 /EHsc /W3"
 if /i "%CONFIG%"=="debug" (
     set "FLAGS=%COMMON% /Od /Zi /MDd /D_DEBUG"

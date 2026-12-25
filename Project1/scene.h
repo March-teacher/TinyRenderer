@@ -19,6 +19,9 @@ class Scene {
     void geometry_changed() { geometry_ = std::make_shared<SceneGeometryVersion>(); }
 
 public:
+    Scene() = default;
+    explicit Scene(AssetLoadOptions options) : loader_(options) {}
+
     // 返回独立持有的版本快照，改变场景后旧版本仍可安全比较。
     std::shared_ptr<const SceneGeometryVersion> geometry_version() const { return geometry_; }
 
@@ -27,6 +30,8 @@ public:
 
     const std::vector<Model>& models() const { return models_; }
     bool empty() const { return models_.empty(); }
+    // 只在诊断或测量加载时读取。像素按文件去重，场景副本可能共享同一批贴图。
+    [[nodiscard]] AssetLoadStats asset_stats() const { return loader_.stats(); }
 
     // 场景整体的轴对齐包围盒
     void bbox(vec3& vmin, vec3& vmax) const;
